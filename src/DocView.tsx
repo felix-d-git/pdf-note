@@ -882,6 +882,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   // Strg+Mausrad und Touchpad-Pinch (Wheel + ctrlKey) zoomen um den Zeiger (nicht-passiv, sonst zoomt WebView2 die ganze Oberfläche).
   // Vorschau per CSS-Transform; Neu-Rendern (setZoom) erst nach WHEEL_MS Ruhe. Ohne Strg scrollt der Container selbst (deltaX + deltaY).
   const content = useRef<HTMLDivElement>(null);
+  const pct = useRef<HTMLSpanElement>(null);
   const wz = useRef<{ z0: number; z: number; cx: number; cy: number; commit: (nz: number) => void; timer: number }>(null);
   useEffect(() => {
     const el = scroller.current;
@@ -895,6 +896,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         cx: el.scrollLeft + e.clientX - b.left, cy: el.scrollTop + e.clientY - b.top, timer: 0,
       };
       w.z = clampZoom(w.z * wheelFactor(e.deltaY, e.deltaMode));
+      // Prozentanzeige läuft live mit (ohne Re-Render; nur den Textknoten, den React selbst hält), React setzt sie beim Übernehmen wieder selbst
+      if (pct.current?.firstChild) pct.current.firstChild.nodeValue = `${Math.round(w.z * 100)} %`;
       if (content.current) {
         content.current.style.transformOrigin = `${w.cx}px ${w.cy}px`;
         content.current.style.transform = `scale(${w.z / w.z0})`;
@@ -1125,7 +1128,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <IconBtn icon={ScanText} label={T.ocr} onClick={() => void pageOp({ op: "ocr" }, (its) => its)} />
         {sep}
         <IconBtn icon={ZoomOut} label={T.zoomOut} keys={KEYS.zoomOut} onClick={() => applyZoom(zoom / 1.2)} />
-        <span className="w-12 text-center font-mono text-xs text-ink-2">{Math.round(zoom * 100)} %</span>
+        <span ref={pct} className="w-12 text-center font-mono text-xs text-ink-2">{`${Math.round(zoom * 100)} %`}</span>
         <IconBtn icon={ZoomIn} label={T.zoomIn} keys={KEYS.zoomIn} onClick={() => applyZoom(zoom * 1.2)} />
         <form
           className="flex items-center gap-1 text-sm text-ink-2"
