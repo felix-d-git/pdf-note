@@ -93,11 +93,3 @@ Vollständige Liste mit Versionen: `docs/LIZENZ-AUDIT.md`, Anhang A (Stand Versi
 NSIS-Installer-Stub (zlib/libpng-Lizenz) und die Tauri-NSIS-Erweiterungen (MIT OR Apache-2.0) werden von `tauri build` erzeugt.
 
 Nur zur Entwicklung (nicht ausgeliefert): Vite, Vitest, jsdom (DOM für Komponententests), TypeScript, ESLint, typescript-eslint (MIT bzw. Apache-2.0).
-
-## Nur Spikes (`spikes/`, Wegwerfcode)
-
-| Komponente | Version | Lizenz | Verwendung |
-|---|---|---|---|
-| `pdfium-render` | 0.9.4 | MIT OR Apache-2.0 | Vergleichs-Spike `spikes/pdfium-spike` |
-| PDFium-Binary (bblanchon/pdfium-binaries) | 157.0.8100 | Apache-2.0 / BSD-3-Clause (PDFium), MIT (Build) | Vergleichs-Spike, nicht im Repo |
-| perfect-freehand (Stephen Ruiz Ltd) | 1.2.3 | MIT | Ink-Glättung; inline in `spikes/ink-test.html` |

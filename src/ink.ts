@@ -1,12 +1,12 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 
-/** Punkt in pt relativ zur linken oberen Seitenecke, p = Druck 0–1. */
+/** Punkt in pt relativ zur linken oberen Seitenecke, p = Druck 0â€“1. */
 export type InkPoint = [x: number, y: number, p: number];
 export type Rgb = [number, number, number];
 
 export const KINDS = ["ink", "marker", "line", "arrow", "rect", "ellipse", "text", "image", "highlight", "axes", "solid"] as const;
 export const SOLIDS = ["cuboid", "cube", "cylinder", "sphere"] as const;
-/** xyz-Gitter: X-Y = Rückwand, X-Z = Boden, Y-Z = linke Seitenwand */
+/** xyz-Gitter: X-Y = RÃ¼ckwand, X-Z = Boden, Y-Z = linke Seitenwand */
 export const WALLS = ["xy", "xz", "yz"] as const;
 export type Wall = (typeof WALLS)[number];
 export type Solid = (typeof SOLIDS)[number];
@@ -15,7 +15,7 @@ export type Kind = (typeof KINDS)[number];
 
 /**
  * Eigenes Objekt. Formen/Text: zwei Punkte (Ecken bzw. Anfang/Ende), damit Verschieben,
- * Skalieren und Seitendrehung für alle Arten gleich über die Punkte laufen.
+ * Skalieren und Seitendrehung fÃ¼r alle Arten gleich Ã¼ber die Punkte laufen.
  * Highlight (Marker auf PDF-Text): Punkte paarweise = ein Rechteck je Textzeile.
  */
 export interface Item {
@@ -24,37 +24,37 @@ export interface Item {
   kind: Kind;
   color: Rgb;
   opacity: number;
-  /** Grundbreite in pt bzw. Schriftgröße */
+  /** Grundbreite in pt bzw. SchriftgrÃ¶ÃŸe */
   size: number;
   /** Maus: Druck wird simuliert */
   simulated: boolean;
   points: InkPoint[];
   text: string;
-  /** Bild (kind "image"): PNG/JPEG als Base64, ohne data:-Präfix */
+  /** Bild (kind "image"): PNG/JPEG als Base64, ohne data:-PrÃ¤fix */
   image?: string;
-  /** Ebene 2 = Eingefügtes, 3 = Geschriebenes; fehlt → nach Art (`layerOf`) */
+  /** Ebene 2 = EingefÃ¼gtes, 3 = Geschriebenes; fehlt â†’ nach Art (`layerOf`) */
   layer?: 2 | 3;
   /** Bild: Drehung in Grad im Uhrzeigersinn um die Mitte; Punkte = ungedrehtes Rechteck */
   rot?: number;
-  /** Koordinatensystem (kind "axes"): Schrägbild x/y/z statt x/y */
+  /** Koordinatensystem (kind "axes"): SchrÃ¤gbild x/y/z statt x/y */
   xyz?: boolean;
   /** Koordinatensystem: Karo-Gitter im Achsenbereich */
   grid?: boolean;
-  /** xyz-Gitter bis v1.3: fehlt → Rückwand (bis v1.2), `xz` = linke Wand, `all` = alle drei; neu: `walls` */
+  /** xyz-Gitter bis v1.3: fehlt â†’ RÃ¼ckwand (bis v1.2), `xz` = linke Wand, `all` = alle drei; neu: `walls` */
   planes?: "xz" | "all";
-  /** xyz-Gitter ab v1.4: gewählte Wände, vorrangig vor `planes` */
+  /** xyz-Gitter ab v1.4: gewÃ¤hlte WÃ¤nde, vorrangig vor `planes` */
   walls?: Wall[];
-  /** Linie/Pfeil/Rechteck/Ellipse/Körper: Strichart; fehlt → durchgezogen */
+  /** Linie/Pfeil/Rechteck/Ellipse/KÃ¶rper: Strichart; fehlt â†’ durchgezogen */
   dash?: Dash;
-  /** Körper (kind "solid") als Schrägbild; fehlt → Quader */
+  /** KÃ¶rper (kind "solid") als SchrÃ¤gbild; fehlt â†’ Quader */
   solid?: Solid;
-  /** Rechteck/Ellipse: Füllfarbe (Deckkraft = `opacity`, wie `/CA` in der PDF); fehlt → keine Füllung */
+  /** Rechteck/Ellipse: FÃ¼llfarbe (Deckkraft = `opacity`, wie `/CA` in der PDF); fehlt â†’ keine FÃ¼llung */
   fill?: Rgb;
-  /** Text als Tag (Tag-Übersicht); `text` = Bezeichnung, damit andere Viewer das Wort sehen */
+  /** Text als Tag (Tag-Ãœbersicht); `text` = Bezeichnung, damit andere Viewer das Wort sehen */
   tag?: Tag;
 }
 
-/** Tags mit fester Farbe (rot/blau/grün) */
+/** Tags mit fester Farbe (rot/blau/grÃ¼n) */
 export const TAGS = ["important", "question", "task"] as const;
 export type Tag = (typeof TAGS)[number];
 export const TAG_COLOR: Record<Tag, Rgb> = { important: [0.86, 0.15, 0.15], question: [0.15, 0.39, 0.92], task: [0.09, 0.64, 0.29] };
@@ -62,7 +62,24 @@ export const TAG_COLOR: Record<Tag, Rgb> = { important: [0.86, 0.15, 0.15], ques
 /** Ebene 1 = PDF-Inhalt (keine eigenen Objekte), 2 = Elemente, 3 = Notizen */
 export type Layer = 1 | 2 | 3;
 export const kindLayer = (k: Kind): 2 | 3 => (k === "ink" || k === "marker" || k === "text" || k === "highlight" ? 3 : 2);
-export const layerOf = (it: Item): 2 | 3 => it.layer ?? kindLayer(it.kind);
+/** Formen und Bilder liegen immer auf Ebene 2 â€“ auch mit dem Stift erzeugte und Ã¤ltere, auf 3 gespeicherte */
+export const layerOf = (it: Pick<Item, "kind" | "layer">): 2 | 3 => (kindLayer(it.kind) === 2 ? 2 : (it.layer ?? 3));
+/** Freihand-Striche und Hervorhebungen: das Einzige, was der Stift-Radierer lÃ¶scht */
+export const STROKES: readonly Kind[] = ["ink", "marker", "highlight"];
+/**
+ * Zeichen-/Speicher-Reihenfolge: Marker und Hervorhebungen rutschen vor den ersten Stift-Strich ihrer Seite,
+ * liegen also unter allen Stift-Strichen; Formen, Bilder, Text bleiben in Erstell-Reihenfolge.
+ * ponytail: O(Marker Ã— Objekte) je Aufruf, reicht fÃ¼r Notiz-Mengen; sonst Index je Seite.
+ */
+export function inkOrder(items: Item[]): Item[] {
+  const out: Item[] = [];
+  for (const it of items) {
+    const k = it.kind === "marker" || it.kind === "highlight" ? out.findIndex((o) => o.kind === "ink" && o.page === it.page) : -1;
+    if (k < 0) out.push(it);
+    else out.splice(k, 0, it);
+  }
+  return out;
+}
 export type Stroke = Item;
 
 const ORIGIN: InkPoint = [0, 0, 0];
@@ -71,7 +88,7 @@ let lastId = 0;
 export const newId = () => ++lastId;
 
 const num = z.number().finite();
-/** Eigene Objekte aus der PDF (Rust prüft schon; PDF bleibt nicht vertrauenswürdig). */
+/** Eigene Objekte aus der PDF (Rust prÃ¼ft schon; PDF bleibt nicht vertrauenswÃ¼rdig). */
 export const ItemData = z.object({
   page: z.number().int().nonnegative(),
   kind: z.enum(KINDS),
@@ -97,11 +114,11 @@ export const ItemData = z.object({
 export const fromData = (d: z.infer<typeof ItemData>): Item => ({
   id: newId(), page: d.page, kind: d.kind, color: d.color, opacity: d.opacity, size: d.size,
   simulated: d.simulated, points: d.points, text: d.text, ...(d.image ? { image: d.image } : {}),
-  layer: d.layer === 2 || d.layer === 3 ? d.layer : kindLayer(d.kind), ...(d.rot ? { rot: d.rot } : {}),
+  layer: layerOf({ kind: d.kind, layer: d.layer === 2 || d.layer === 3 ? d.layer : undefined }), ...(d.rot ? { rot: d.rot } : {}),
   ...(d.xyz ? { xyz: true } : {}), ...(d.grid ? { grid: true } : {}),
   ...(d.fill ? { fill: d.fill } : {}), ...opt(d),
 });
-/** Optionale Aufzählungs-Felder, nur wenn gesetzt */
+/** Optionale AufzÃ¤hlungs-Felder, nur wenn gesetzt */
 const opt = (d: Pick<Item, "planes" | "walls" | "dash" | "solid" | "tag">) => ({
   ...(d.planes ? { planes: d.planes } : {}), ...(d.walls ? { walls: d.walls } : {}), ...(d.dash ? { dash: d.dash } : {}), ...(d.solid ? { solid: d.solid } : {}),
   ...(d.tag ? { tag: d.tag } : {}),
@@ -112,7 +129,7 @@ export interface Preset {
   color: Rgb;
   size: number;
 }
-/** Stift der Werkzeugleiste; Druck und Glättung gelten global (Einstellungen) */
+/** Stift der Werkzeugleiste; Druck und GlÃ¤ttung gelten global (Einstellungen) */
 export interface Pen extends Preset {
   kind: "pen" | "marker";
 }
@@ -133,19 +150,19 @@ export const MARKER_OPACITY = 0.35;
 export const TEXT_SIZE = 14;
 export const FONT = "Helvetica, Arial, sans-serif";
 
-// Druck bis v1.2: Breite = size·(1 − THINNING·(1 − 2p)); neue Striche haben p = 0,5 → konstant `size`
+// Druck bis v1.2: Breite = sizeÂ·(1 âˆ’ THINNINGÂ·(1 âˆ’ 2p)); neue Striche haben p = 0,5 â†’ konstant `size`
 const THINNING = 0.5;
 
-/** Glättung beim Aufnehmen (live = gespeichert): neuer Punkt läuft um `s` (0–0,9) nach; 0 = exakt wie gezeichnet. */
+/** GlÃ¤ttung beim Aufnehmen (live = gespeichert): neuer Punkt lÃ¤uft um `s` (0â€“0,9) nach; 0 = exakt wie gezeichnet. */
 export const smoothPt = (prev: InkPoint | undefined, q: InkPoint, s: number): InkPoint =>
   prev && s > 0 ? [prev[0] + (q[0] - prev[0]) * (1 - s), prev[1] + (q[1] - prev[1]) * (1 - s), q[2]] : q;
 
 type Xy = [number, number];
 /**
- * Freihand-Mittellinie als quadratische Bézier-Kurven durch die Punkt-Mittelpunkte (Kontrollpunkt = echter Punkt):
- * knickfrei (Tangente stetig), weicht je Punkt nur |2p − Vor − Nach|/8 ab → bei Stift-Punktdichte < 0,1 pt.
- * Keine Glättung über mehrere Punkte, also keine Formverfremdung; live, fertig und gespeichert gleich.
- * Rückgabe: Start + Segmente [Kontrollpunkt, Ende] (Kontrollpunkt = Ende → gerade).
+ * Freihand-Mittellinie als quadratische BÃ©zier-Kurven durch die Punkt-Mittelpunkte (Kontrollpunkt = echter Punkt):
+ * knickfrei (Tangente stetig), weicht je Punkt nur |2p âˆ’ Vor âˆ’ Nach|/8 ab â†’ bei Stift-Punktdichte < 0,1 pt.
+ * Keine GlÃ¤ttung Ã¼ber mehrere Punkte, also keine Formverfremdung; live, fertig und gespeichert gleich.
+ * RÃ¼ckgabe: Start + Segmente [Kontrollpunkt, Ende] (Kontrollpunkt = Ende â†’ gerade).
  */
 export function curve(pts: InkPoint[]): { start: Xy; segs: [Xy, Xy][] } {
   const xy = pts.map(([x, y]): Xy => [x, y]);
@@ -154,7 +171,7 @@ export function curve(pts: InkPoint[]): { start: Xy; segs: [Xy, Xy][] } {
     const n = xy[i + 2] ?? p;
     return [p, [(p[0] + n[0]) / 2, (p[1] + n[1]) / 2]];
   });
-  // Einzelpunkt: winziges Stück, damit die runde Kappe einen Punkt zeichnet
+  // Einzelpunkt: winziges StÃ¼ck, damit die runde Kappe einen Punkt zeichnet
   segs.push(xy.length > 1 ? [last, last] : [[start[0] + 0.01, start[1]], [start[0] + 0.01, start[1]]]);
   return { start, segs };
 }
@@ -168,7 +185,7 @@ function curvePath(ctx: CanvasRenderingContext2D, pts: InkPoint[]) {
 
 /**
  * Breite des Strichs (Bildschirm und PDF-Ink, das nur eine Breite je Strich kennt). Neue Striche: konstant `size`.
- * Alte Stift-Striche mit Druck: mittlerer Durchmesser der früheren Druckbreite, wie ihr PDF-Erscheinungsbild.
+ * Alte Stift-Striche mit Druck: mittlerer Durchmesser der frÃ¼heren Druckbreite, wie ihr PDF-Erscheinungsbild.
  */
 export function savedWidth(s: Item): number {
   if (s.kind !== "ink" || s.simulated || !s.points.length) return s.size;
@@ -188,7 +205,7 @@ const css = (c: Rgb) => `rgb(${c.map((v) => Math.round(v * 255)).join(",")})`;
 export const lineHeight = (size: number) => size * 1.2;
 export const TEXT_PAD = 2;
 
-/** Umschließendes Rechteck, normiert (gedrehtes Bild: um die gedrehten Ecken). */
+/** UmschlieÃŸendes Rechteck, normiert (gedrehtes Bild: um die gedrehten Ecken). */
 export function box(it: Item) {
   const xs = it.points.map((p) => p[0]), ys = it.points.map((p) => p[1]);
   const pad = it.kind === "text" || it.kind === "image" || it.kind === "highlight" ? 0 : it.size / 2;
@@ -217,12 +234,12 @@ export function unionBox(items: Item[]) {
 type Pt = [number, number];
 /** Karo-Gitter: 5 mm */
 export const KARO = (72 / 25.4) * 5;
-/** Gitterlinien dünner als die Achsen (wie `grid_width` in Rust) */
+/** Gitterlinien dÃ¼nner als die Achsen (wie `grid_width` in Rust) */
 export const gridWidth = (w: number) => Math.max(w * 0.3, 0.3);
 
 /**
- * Linien eines Koordinatensystems je Polylinie (wie `axes_lines` in Rust – beide gleich halten).
- * xy: Ursprung unten links. xyz (Schrägbild): x rechts, y oben, z schräg nach vorn-links (45°, halb verkürzt).
+ * Linien eines Koordinatensystems je Polylinie (wie `axes_lines` in Rust â€“ beide gleich halten).
+ * xy: Ursprung unten links. xyz (SchrÃ¤gbild): x rechts, y oben, z schrÃ¤g nach vorn-links (45Â°, halb verkÃ¼rzt).
  */
 export function axesLines(it: Item): { axes: Pt[][]; grid: Pt[][] } {
   const [a = ORIGIN, b = a] = it.points;
@@ -238,9 +255,9 @@ export function axesLines(it: Item): { axes: Pt[][]; grid: Pt[][] } {
   });
   const grid: Pt[][] = [];
   if (it.grid) {
-    // volle Karos bis eine Pfeillänge vor die Spitzen
+    // volle Karos bis eine PfeillÃ¤nge vor die Spitzen
     const n = (v: number) => Math.min(1000, Math.max(0, Math.floor(v / KARO + 1e-4)));
-    // Schrägbild-x: Karo-Diagonale halb verkürzt (Schritt KARO/2 nach links und unten)
+    // SchrÃ¤gbild-x: Karo-Diagonale halb verkÃ¼rzt (Schritt KARO/2 nach links und unten)
     const [nr, nu, nf] = [n(x1 - len - o[0]), n(o[1] - y0 - len), n((Math.SQRT2 * d - len) / (KARO * Math.SQRT1_2))];
     const [r, u, f]: [Pt, Pt, Pt] = [[KARO, 0], [0, -KARO], [-KARO / 2, KARO / 2]];
     const at = (p: Pt, i: number, q: Pt, j: number): Pt => [o[0] + i * p[0] + j * q[0], o[1] + i * p[1] + j * q[1]];
@@ -249,14 +266,14 @@ export function axesLines(it: Item): { axes: Pt[][]; grid: Pt[][] } {
       for (let k = 1; k <= nq; k++) grid.push([at(q, k, p, 0), at(q, k, p, np)]);
     };
     const ws = wallsOf(it);
-    if (ws.includes("xy")) plane(r, nr, u, nu); // xy-System, Rückwand
+    if (ws.includes("xy")) plane(r, nr, u, nu); // xy-System, RÃ¼ckwand
     if (ws.includes("yz")) plane(f, nf, u, nu); // linke Seitenwand
     if (ws.includes("xz")) plane(f, nf, r, nr); // Boden
   }
   return { axes, grid };
 }
 
-/** Gitter-Wände (wie `walls` in Rust); alte Dateien über `planes` */
+/** Gitter-WÃ¤nde (wie `walls` in Rust); alte Dateien Ã¼ber `planes` */
 export function wallsOf(it: Pick<Item, "xyz" | "walls" | "planes">): Wall[] {
   if (!it.xyz) return ["xy"];
   if (it.walls) return it.walls;
@@ -267,15 +284,15 @@ export function wallsOf(it: Pick<Item, "xyz" | "walls" | "planes">): Wall[] {
 export const dashPattern = (dash: Dash | undefined, w: number) => (dash === "dash" ? [3 * w, 2 * w] : dash === "dot" ? [w, w] : []);
 
 /**
- * Körper als Schrägbild (wie `solid_lines` in Rust – beide gleich halten): sichtbare und verdeckte Kanten je Polylinie.
- * Quader/Würfel: Tiefe 45° nach hinten-rechts, halb verkürzt; Zylinder: stehend, Grundkreise als flache Ellipsen.
+ * KÃ¶rper als SchrÃ¤gbild (wie `solid_lines` in Rust â€“ beide gleich halten): sichtbare und verdeckte Kanten je Polylinie.
+ * Quader/WÃ¼rfel: Tiefe 45Â° nach hinten-rechts, halb verkÃ¼rzt; Zylinder: stehend, Grundkreise als flache Ellipsen.
  */
 export function solidLines(it: Item): { vis: Pt[][]; hid: Pt[][] } {
   const [a = ORIGIN, b = a] = it.points;
   const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
   const [w, h] = [x1 - x0, y1 - y0];
   if (it.solid === "sphere") {
-    // Umriss-Kreis + Äquator-Ellipse: vordere (untere) Hälfte sichtbar, hintere verdeckt
+    // Umriss-Kreis + Ã„quator-Ellipse: vordere (untere) HÃ¤lfte sichtbar, hintere verdeckt
     const r = Math.min(w, h) / 2, cx = x0 + w / 2, cy = y0 + h / 2;
     const arc = (ry: number, t0: number, n: number) =>
       Array.from({ length: n + 1 }, (_, i): Pt => [cx + r * Math.cos(t0 + (i * Math.PI) / 24), cy + ry * Math.sin(t0 + (i * Math.PI) / 24)]);
@@ -283,11 +300,11 @@ export function solidLines(it: Item): { vis: Pt[][]; hid: Pt[][] } {
   }
   if (it.solid === "cylinder") {
     const rx = w / 2, ry = Math.min(rx * 0.35, h / 4), cx = x0 + rx, [top, bot] = [y0 + ry, y1 - ry];
-    // halbe Ellipse ab Winkel t0 (0 = vordere/untere Hälfte, π = hintere)
+    // halbe Ellipse ab Winkel t0 (0 = vordere/untere HÃ¤lfte, Ï€ = hintere)
     const arc = (cy: number, t0: number) => Array.from({ length: 25 }, (_, i): Pt => [cx + rx * Math.cos(t0 + (i * Math.PI) / 24), cy + ry * Math.sin(t0 + (i * Math.PI) / 24)]);
     return { vis: [[...arc(top, 0), ...arc(top, Math.PI).slice(1)], arc(bot, 0), [[x0, top], [x0, bot]], [[x1, top], [x1, bot]]], hid: [arc(bot, Math.PI)] };
   }
-  // Versatz der Tiefe je Richtung = Kante·½·cos 45°; Würfel: Kante = Vorderseite
+  // Versatz der Tiefe je Richtung = KanteÂ·Â½Â·cos 45Â°; WÃ¼rfel: Kante = Vorderseite
   const m = Math.min(w, h), q = Math.SQRT2 / 4, k = it.solid === "cube" ? (m / (1 + q)) * q : m * 0.25;
   const [A, B, C, D]: [Pt, Pt, Pt, Pt] = [[x0, y1], [x1 - k, y1], [x1 - k, y0 + k], [x0, y0 + k]];
   const back = ([x, y]: Pt): Pt => [x + k, y - k];
@@ -295,26 +312,26 @@ export function solidLines(it: Item): { vis: Pt[][]; hid: Pt[][] } {
   return { vis: [[A, B, C, D, A], [D, D2, C2, B2, B], [C, C2]], hid: [[D2, A2, B2], [A, A2]] };
 }
 
-/** Werkzeug-Optionen (Zahnrad/Rechtsklick), gelten fürs nächste Aufziehen; Sitzungszustand */
+/** Werkzeug-Optionen (Zahnrad/Rechtsklick), gelten fÃ¼rs nÃ¤chste Aufziehen; Sitzungszustand */
 export interface ShapeOpts {
   xyz: boolean;
   /** xy: Karo-Gitter an/aus */
   grid: boolean;
-  /** xyz: Karo-Gitter auf diesen Wänden (leer = aus) */
+  /** xyz: Karo-Gitter auf diesen WÃ¤nden (leer = aus) */
   walls: Wall[];
   square: boolean;
   circle: boolean;
   fill?: Rgb;
   dash?: Dash;
   solid: Solid;
-  /** Radierer: nur den überfahrenen Teil von Stift-/Marker-Strichen entfernen statt ganzer Striche */
+  /** Radierer: nur den Ã¼berfahrenen Teil von Stift-/Marker-Strichen entfernen statt ganzer Striche */
   partial: boolean;
 }
 export const SHAPE_OPTS: ShapeOpts = { xyz: false, grid: false, walls: [], square: false, circle: false, solid: "cuboid", partial: false };
 
 /**
- * Teil-Radierer: Punktfolge ohne den Kreis (cx, cy, r) → Restteile (je ≥ 2 Punkte, Schnittpunkte exakt auf dem Kreisrand,
- * Druck interpoliert). `null` = Kreis berührt den Strich nicht; `[]` = ganz entfernt.
+ * Teil-Radierer: Punktfolge ohne den Kreis (cx, cy, r) â†’ Restteile (je â‰¥ 2 Punkte, Schnittpunkte exakt auf dem Kreisrand,
+ * Druck interpoliert). `null` = Kreis berÃ¼hrt den Strich nicht; `[]` = ganz entfernt.
  */
 export function cutStroke(pts: InkPoint[], cx: number, cy: number, r: number): InkPoint[][] | null {
   const out = (p: InkPoint) => (p[0] - cx) ** 2 + (p[1] - cy) ** 2 > r * r;
@@ -336,7 +353,7 @@ export function cutStroke(pts: InkPoint[], cx: number, cy: number, r: number): I
     const disc = B * B - 4 * A * C;
     const t0 = A && disc > 0 ? (-B - Math.sqrt(disc)) / (2 * A) : 2, t1 = A && disc > 0 ? (-B + Math.sqrt(disc)) / (2 * A) : 2;
     if (t1 < 0 || t0 > 1) {
-      // Segment ganz außerhalb (bzw. Länge 0 außerhalb)
+      // Segment ganz auÃŸerhalb (bzw. LÃ¤nge 0 auÃŸerhalb)
       if (out(b)) cur.push(b);
       continue;
     }
@@ -349,7 +366,7 @@ export function cutStroke(pts: InkPoint[], cx: number, cy: number, r: number): I
   return hit ? parts : null;
 }
 
-/** Optionen → Felder eines neuen Elements dieser Art */
+/** Optionen â†’ Felder eines neuen Elements dieser Art */
 export function shapeProps(kind: Kind, o: ShapeOpts): Partial<Item> {
   const dash = o.dash && { dash: o.dash };
   if (kind === "axes") {
@@ -362,7 +379,7 @@ export function shapeProps(kind: Kind, o: ShapeOpts): Partial<Item> {
   return {};
 }
 
-/** Quadrat/Kreis/Würfel: Endpunkt auf gleiche Breite und Höhe (größere gewinnt), Richtung bleibt */
+/** Quadrat/Kreis/WÃ¼rfel: Endpunkt auf gleiche Breite und HÃ¶he (grÃ¶ÃŸere gewinnt), Richtung bleibt */
 export function constrain(kind: Kind, o: ShapeOpts, a: InkPoint, b: InkPoint): InkPoint {
   const eq = (kind === "rect" && o.square) || (kind === "ellipse" && o.circle) || (kind === "solid" && (o.solid === "cube" || o.solid === "sphere"));
   if (!eq) return b;
@@ -397,7 +414,7 @@ function drawItem(ctx: CanvasRenderingContext2D, it: Item) {
       ctx.moveTo(a[0], a[1]);
       ctx.lineTo(b[0], b[1]);
       if (it.kind === "arrow") {
-        // wie OpenArrow in MuPDF: zwei Schenkel, 30°
+        // wie OpenArrow in MuPDF: zwei Schenkel, 30Â°
         const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), len = Math.max(it.size * 3, 6);
         for (const d of [Math.PI - Math.PI / 6, Math.PI + Math.PI / 6]) {
           ctx.moveTo(b[0], b[1]);
@@ -463,10 +480,10 @@ function drawItem(ctx: CanvasRenderingContext2D, it: Item) {
 export const imageMime = (b64: string) =>
   b64.startsWith("iVBORw0KGgo") ? "image/png" : b64.startsWith("/9j/") ? "image/jpeg" : null;
 
-/** Geladene Bilder je Base64; nach dem Laden feuert `IMAGE_LOADED` auf window → neu zeichnen. */
+/** Geladene Bilder je Base64; nach dem Laden feuert `IMAGE_LOADED` auf window â†’ neu zeichnen. */
 export const IMAGE_LOADED = "pdfnote-image";
 const images = new Map<string, HTMLImageElement>();
-// ponytail: Cache wächst mit jedem Bild der Sitzung; bei Speicherproblemen LRU
+// ponytail: Cache wÃ¤chst mit jedem Bild der Sitzung; bei Speicherproblemen LRU
 function image(b64: string) {
   let img = images.get(b64);
   if (!img) {
@@ -478,7 +495,7 @@ function image(b64: string) {
   return img;
 }
 
-/** Bild-Objekt mittig um (cx, cy), höchstens max pt groß, Seitenverhältnis bleibt. */
+/** Bild-Objekt mittig um (cx, cy), hÃ¶chstens max pt groÃŸ, SeitenverhÃ¤ltnis bleibt. */
 export function imageItem(page: number, b64: string, w: number, h: number, cx: number, cy: number, max: number): Item {
   const s = Math.min(1, max / Math.max(w, h, 1));
   const hw = (w * s) / 2, hh = (h * s) / 2;
@@ -493,13 +510,13 @@ export function drawItems(ctx: CanvasRenderingContext2D, items: Item[], zoom: nu
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.setTransform(zoom * dpr, 0, 0, zoom * dpr, 0, 0);
-  for (const it of items) drawItem(ctx, it);
+  for (const it of inkOrder(items)) drawItem(ctx, it);
   ctx.globalAlpha = 1;
 }
 
 /**
- * Textfeld-Rechteck aus Text: Breite gemessen, etwas Luft, weil PDF-Helvetica anders läuft als die Canvas-Schrift.
- * `fixed` = feste Breite (Breitengriff): Text bricht um, nur die Höhe wächst.
+ * Textfeld-Rechteck aus Text: Breite gemessen, etwas Luft, weil PDF-Helvetica anders lÃ¤uft als die Canvas-Schrift.
+ * `fixed` = feste Breite (Breitengriff): Text bricht um, nur die HÃ¶he wÃ¤chst.
  */
 export function textRect(ctx: CanvasRenderingContext2D, text: string, size: number, x: number, y: number, fixed?: number): InkPoint[] {
   ctx.font = `${size}px ${FONT}`;
@@ -511,8 +528,8 @@ export function textRect(ctx: CanvasRenderingContext2D, text: string, size: numb
 }
 
 /**
- * Feste Breite eines Textfelds oder `undefined` (wächst mit dem Text).
- * ponytail: aus der Box geschlossen (weicht von der Textbreite ab) statt gespeichert – übersteht so Speichern/Öffnen ohne Zusatzfeld.
+ * Feste Breite eines Textfelds oder `undefined` (wÃ¤chst mit dem Text).
+ * ponytail: aus der Box geschlossen (weicht von der Textbreite ab) statt gespeichert â€“ Ã¼bersteht so Speichern/Ã–ffnen ohne Zusatzfeld.
  */
 export function fixedWidth(ctx: CanvasRenderingContext2D, it: Item): number | undefined {
   const { x0, x1 } = box(it);
@@ -521,7 +538,7 @@ export function fixedWidth(ctx: CanvasRenderingContext2D, it: Item): number | un
 }
 
 /**
- * Angezeigte Zeilen: harte Umbrüche, dazu Wortumbruch bei `maxW` (wie MuPDF beim FreeText-Erscheinungsbild).
+ * Angezeigte Zeilen: harte UmbrÃ¼che, dazu Wortumbruch bei `maxW` (wie MuPDF beim FreeText-Erscheinungsbild).
  * Je Zeile Text + Stelle im Gesamttext; Leerzeichen bleiben am Zeilenende, damit die Stellen aufgehen.
  */
 export function wrapText(text: string, maxW: number, measure: (s: string) => number): [string, number][] {
@@ -560,7 +577,7 @@ function segDist(px: number, py: number, a: InkPoint, b: InkPoint) {
   return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy);
 }
 
-/** Trifft (x, y) das Objekt? tol in pt zusätzlich zur halben Strichbreite. */
+/** Trifft (x, y) das Objekt? tol in pt zusÃ¤tzlich zur halben Strichbreite. */
 export function hitTest(it: Item, x: number, y: number, tol: number): boolean {
   const r = tol + it.size / 2;
   const [a = ORIGIN, b = a] = it.points;
@@ -573,7 +590,7 @@ export function hitTest(it: Item, x: number, y: number, tol: number): boolean {
     case "line":
     case "arrow":
       return segDist(x, y, a, b) <= r;
-    // gefüllt: auch die Fläche trifft – sonst fällt der Klick durch auf die PDF (Ebene 1) und die Form wirkt eingebrannt
+    // gefÃ¼llt: auch die FlÃ¤che trifft â€“ sonst fÃ¤llt der Klick durch auf die PDF (Ebene 1) und die Form wirkt eingebrannt
     case "rect": {
       const bx = box(it);
       if (it.fill && x >= bx.x0 && x <= bx.x1 && y >= bx.y0 && y <= bx.y1) return true;
@@ -584,7 +601,7 @@ export function hitTest(it: Item, x: number, y: number, tol: number): boolean {
       const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
       const rx = Math.abs(a[0] - b[0]) / 2, ry = Math.abs(a[1] - b[1]) / 2;
       if (rx < 0.5 || ry < 0.5) return segDist(x, y, a, b) <= r;
-      // ponytail: Näherung über normierten Radius; genügt für Treffer-Toleranz
+      // ponytail: NÃ¤herung Ã¼ber normierten Radius; genÃ¼gt fÃ¼r Treffer-Toleranz
       const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
       return (it.fill !== undefined && d <= 1) || Math.abs(d - 1) * Math.min(rx, ry) <= r;
     }
@@ -602,8 +619,8 @@ export function hitTest(it: Item, x: number, y: number, tol: number): boolean {
 }
 
 /**
- * Ebene, in die ein Maus-Klick an (x, y) springt: eigenes Objekt (oberstes zuerst) → dessen Ebene; reiner PDF-Inhalt
- * (`onPdf`) → 1; sonst `null` = Ebene bleibt. EINZIGE Stelle der Automatik: `ok` (z. B. Ebenen-Sperre) überspringt Ebenen.
+ * Ebene, in die ein Maus-Klick an (x, y) springt: eigenes Objekt (oberstes zuerst) â†’ dessen Ebene; reiner PDF-Inhalt
+ * (`onPdf`) â†’ 1; sonst `null` = Ebene bleibt. EINZIGE Stelle der Automatik: `ok` (z. B. Ebenen-Sperre) Ã¼berspringt Ebenen.
  */
 export function autoLayerFor(items: Item[], x: number, y: number, tol: number, onPdf: boolean, ok: (l: Layer) => boolean = () => true): Layer | null {
   const own = items.findLast((it) => ok(layerOf(it)) && hitTest(it, x, y, tol));
@@ -611,7 +628,7 @@ export function autoLayerFor(items: Item[], x: number, y: number, tol: number, o
   return onPdf && ok(1) ? 1 : null;
 }
 
-/** Ids von PDF-Absätzen (Ebene 1) im Auswahlsystem: `PARA0 - Index`; Original-Objekte haben `-1 - Index` */
+/** Ids von PDF-AbsÃ¤tzen (Ebene 1) im Auswahlsystem: `PARA0 - Index`; Original-Objekte haben `-1 - Index` */
 export const PARA0 = -1_000_000;
 export const isPara = (id: number) => id <= PARA0;
 
@@ -624,7 +641,7 @@ export function inPolygon(x: number, y: number, poly: [number, number][]) {
   return inside;
 }
 
-/** Punkte abbilden; s skaliert Breite/Schriftgröße mit. */
+/** Punkte abbilden; s skaliert Breite/SchriftgrÃ¶ÃŸe mit. */
 export const mapItem = (it: Item, f: (x: number, y: number) => [number, number], s = 1): Item => ({
   ...it,
   size: it.size * s,
@@ -632,10 +649,10 @@ export const mapItem = (it: Item, f: (x: number, y: number) => [number, number],
 });
 
 export const moveItem = (it: Item, dx: number, dy: number) => mapItem(it, (x, y) => [x + dx, y + dy]);
-/** Um (ox, oy) skalieren; Breite/Schriftgröße mit dem geometrischen Mittel. */
+/** Um (ox, oy) skalieren; Breite/SchriftgrÃ¶ÃŸe mit dem geometrischen Mittel. */
 export const scaleItem = (it: Item, ox: number, oy: number, sx: number, sy = sx) =>
   mapItem(it, (x, y) => [ox + (x - ox) * sx, oy + (y - oy) * sy], Math.sqrt(sx * sy));
-/** Abbildung als PDF-Matrix [a, b, c, d, e, f] (x' = a·x + c·y + e) für Original-Objekte */
+/** Abbildung als PDF-Matrix [a, b, c, d, e, f] (x' = aÂ·x + cÂ·y + e) fÃ¼r Original-Objekte */
 export const scaleMatrix = (ox: number, oy: number, sx: number, sy: number) => [sx, 0, 0, sy, ox * (1 - sx), oy * (1 - sy)];
 export function rotMatrix(cx: number, cy: number, deg: number) {
   const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
@@ -650,10 +667,10 @@ export function rotateItem(it: Item, cx: number, cy: number, deg: number): Item 
   return { ...moveItem(it, nx - mx, ny - my), rot };
 }
 
-/** Zuschnitt `[l, t, r, b]` als Anteile 0…1 des ungedrehten Bilds. */
+/** Zuschnitt `[l, t, r, b]` als Anteile 0â€¦1 des ungedrehten Bilds. */
 export type Crop = [number, number, number, number];
 const CROP_MIN = 0.05;
-/** Zuschnitt-Griff ziehen: `handle` wie HANDLES ("n", "se" …), dx/dy als Anteile; bleibt in 0…1, Mindestgröße. */
+/** Zuschnitt-Griff ziehen: `handle` wie HANDLES ("n", "se" â€¦), dx/dy als Anteile; bleibt in 0â€¦1, MindestgrÃ¶ÃŸe. */
 export function cropDrag([l, t, r, b]: Crop, handle: string, dx: number, dy: number): Crop {
   const cl = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   if (handle.includes("w")) l = cl(l + dx, 0, r - CROP_MIN);
@@ -680,7 +697,7 @@ export const afterInsert = (items: Item[], at: number, n: number) =>
 export const afterDelete = (items: Item[], k: number) =>
   items.filter((it) => it.page !== k).map((it) => (it.page > k ? { ...it, page: it.page - 1 } : it));
 
-/** Mehrere Seiten gelöscht (Objekte der Seiten weg, Rest nachgerückt). */
+/** Mehrere Seiten gelÃ¶scht (Objekte der Seiten weg, Rest nachgerÃ¼ckt). */
 export const afterDeleteMany = (items: Item[], ks: number[]) => [...ks].sort((a, b) => b - a).reduce((its, k) => afterDelete(its, k), items);
 
 /** Mehrfachauswahl der Miniaturen: Umschalt = Bereich ab `anchor`, Strg = Einzelne umschalten, sonst nur `i`. */
@@ -702,13 +719,13 @@ export function movedIndex(p: number, from: number, to: number) {
 export const afterMove = (items: Item[], from: number, to: number) =>
   items.map((it) => ({ ...it, page: movedIndex(it.page, from, to) }));
 
-/** Seite k um 90° im Uhrzeigersinn gedreht; h = Höhe vor dem Drehen. Text und Bilder bleiben waagrecht. */
+/** Seite k um 90Â° im Uhrzeigersinn gedreht; h = HÃ¶he vor dem Drehen. Text und Bilder bleiben waagrecht. */
 export const afterRotate = (items: Item[], k: number, h: number) =>
   items.map((it) => (it.page === k ? mapItem(it, (x, y) => [h - y, x]) : it));
 
 /**
- * Platz einfügen: die Seite wird bei `y` zerschnitten und um `dy` verlängert (Backend); eigene Objekte, die bei `y`
- * oder tiefer beginnen, rücken um `dy` mit. Liefert nur die verschobenen Objekte.
+ * Platz einfÃ¼gen: die Seite wird bei `y` zerschnitten und um `dy` verlÃ¤ngert (Backend); eigene Objekte, die bei `y`
+ * oder tiefer beginnen, rÃ¼cken um `dy` mit. Liefert nur die verschobenen Objekte.
  */
 export function makeSpace(items: Item[], page: number, y: number, dy: number): Item[] {
   return dy > 0 ? items.filter((it) => it.page === page && box(it).y0 >= y).map((it) => moveItem(it, 0, dy)) : [];
@@ -735,18 +752,18 @@ const turn = (a: Pt, b: Pt, c: Pt) => {
 };
 
 /**
- * Form-Erkennung beim Shape-Hold: Freihand-Zug → saubere Form als Punktfolge (bleibt ein Stift-Strich auf Ebene 3).
+ * Form-Erkennung beim Shape-Hold: Freihand-Zug â†’ saubere Form als Punktfolge (bleibt ein Stift-Strich auf Ebene 3).
  * Es wird immer eine Form erkannt. Offen: gerader Pfeil (Spitze = vom Start entferntester Punkt, Schaft gerade,
- * Haken zurück), Wurzelzeichen, Linie (großzügig), sonst geglättete Kurve (`smoothCurve`). Geschlossen (Ende nah am Anfang):
- * 3 Ecken → Dreieck, 4 → Rechteck (achsnah → achsparallel), sonst Kreis/Ellipse. Druck = Mittelwert.
+ * Haken zurÃ¼ck), Wurzelzeichen, Linie (groÃŸzÃ¼gig), sonst geglÃ¤ttete Kurve (`smoothCurve`). Geschlossen (Ende nah am Anfang):
+ * 3 Ecken â†’ Dreieck, 4 â†’ Rechteck (achsnah â†’ achsparallel), sonst Kreis/Ellipse. Druck = Mittelwert.
  */
-export const LINE_BIAS = 0.12; // max. Abweichung von der Sehne (Anteil der Größe), die noch als Linie gilt
+export const LINE_BIAS = 0.12; // max. Abweichung von der Sehne (Anteil der GrÃ¶ÃŸe), die noch als Linie gilt
 export function recognize(raw: InkPoint[]): { kind: ShapeKind; points: InkPoint[] } {
-  // ponytail: Ecken-Zählung per Douglas-Peucker statt trainiertem Erkenner; reicht für die fünf Grundformen
+  // ponytail: Ecken-ZÃ¤hlung per Douglas-Peucker statt trainiertem Erkenner; reicht fÃ¼r die fÃ¼nf Grundformen
   const pr = raw.reduce((s, q) => s + q[2], 0) / (raw.length || 1);
   const p = raw.map(([x, y]): Pt => [x, y]);
-  // Ecken doppelt: `curve` zeichnet Striche als Bézier durch die Punkt-Mittelpunkte (Kontrollpunkt = Punkt) und
-  // rundete ein Rechteck aus 5 Punkten zum krummen Kringel ab; mit doppeltem Punkt wird jedes Stück gerade, die Ecke spitz.
+  // Ecken doppelt: `curve` zeichnet Striche als BÃ©zier durch die Punkt-Mittelpunkte (Kontrollpunkt = Punkt) und
+  // rundete ein Rechteck aus 5 Punkten zum krummen Kringel ab; mit doppeltem Punkt wird jedes StÃ¼ck gerade, die Ecke spitz.
   // Ellipse nicht: ihre 49 Punkte sollen rund bleiben.
   const out = (kind: ShapeKind, q: Pt[]) => ({
     kind, points: q.flatMap(([x, y], i): InkPoint[] => (kind !== "ellipse" && i > 0 && i < q.length - 1 ? [[x, y, pr], [x, y, pr]] : [[x, y, pr]])),
@@ -758,8 +775,8 @@ export function recognize(raw: InkPoint[]): { kind: ShapeKind; points: InkPoint[
   const line = out("line", [a, z]);
   if (D < 4) return line;
   if (dist(a, z) > 0.25 * D) {
-    // Pfeil: Spitze = erstes Maximum der Entfernung vom Start (Rückweg darf sie knapp überschreiten),
-    // Schaft davor gerade, Haken danach läuft zurück
+    // Pfeil: Spitze = erstes Maximum der Entfernung vom Start (RÃ¼ckweg darf sie knapp Ã¼berschreiten),
+    // Schaft davor gerade, Haken danach lÃ¤uft zurÃ¼ck
     const dm = Math.max(...p.map((q) => dist(q, a)));
     let k = p.findIndex((q) => dist(q, a) >= 0.95 * dm);
     while (k + 1 < p.length && dist(p[k + 1] ?? a, a) >= dist(p[k] ?? a, a)) k++;
@@ -770,7 +787,7 @@ export function recognize(raw: InkPoint[]): { kind: ShapeKind; points: InkPoint[
       const barb = (d: number): Pt => [tip[0] + bl * Math.cos(ang + d), tip[1] + bl * Math.sin(ang + d)];
       return out("arrow", [a, tip, barb(0.49), tip, barb(-0.49)]);
     }
-    // Wurzel: (Anstrich) ↘ kurz, ↗ lang und steil, → waagrecht; Dach wird exakt waagrecht
+    // Wurzel: (Anstrich) â†˜ kurz, â†— lang und steil, â†’ waagrecht; Dach wird exakt waagrecht
     const s = corners(p, 0.06 * D).filter((q, i, v) => i === 0 || dist(q, v[i - 1] ?? q) > 0.05 * D);
     const [v, t, e] = s.slice(-3), d0 = s.at(-4);
     if (d0 && v && t && e && s.length <= 5) {
@@ -778,7 +795,7 @@ export function recognize(raw: InkPoint[]): { kind: ShapeKind; points: InkPoint[
       if (dy1 > 0 && dx1 > -0.3 * dy1 && dy2 < 0 && -dy2 > dy1 && -dy2 > 0.5 * Math.abs(dx2) && dx3 > 0.3 * -dy2 && Math.abs(dy3) < 0.3 * dx3)
         return out("root", [...s.slice(0, -1), [e[0], t[1]]]);
     }
-    // Linie bevorzugt: gemeint ist fast immer gerade, kleine Wellen bis LINE_BIAS·D sind Zittern
+    // Linie bevorzugt: gemeint ist fast immer gerade, kleine Wellen bis LINE_BIASÂ·D sind Zittern
     if (corners(p, LINE_BIAS * D).length === 2) return line;
     return { kind: "curve", points: smoothCurve(raw) };
   }
@@ -813,7 +830,7 @@ export function recognize(raw: InkPoint[]): { kind: ShapeKind; points: InkPoint[
 
 /**
  * Langes Halten auf einer Kurve (Funktionsgraph): Verlauf bleibt, nur das Zittern geht weg.
- * Gleichabständig neu abtasten, dann zweimal gleitender Mittelwert (Fenster ≈ 4 % der Länge), Enden fest.
+ * GleichabstÃ¤ndig neu abtasten, dann zweimal gleitender Mittelwert (Fenster â‰ˆ 4 % der LÃ¤nge), Enden fest.
  */
 export function smoothCurve(raw: InkPoint[]): InkPoint[] {
   const pr = raw.reduce((s, q) => s + q[2], 0) / (raw.length || 1), P = raw.map(([x, y]): Pt => [x, y]);
@@ -844,8 +861,8 @@ export function smoothCurve(raw: InkPoint[]): InkPoint[] {
 }
 
 /**
- * Nach der Erkennung weiterziehen: Form gleichmäßig skalieren, so dass der Haltepunkt `hold` dem Stift folgt.
- * Fixpunkt: geschlossene Formen → Mitte, offene → Startpunkt.
+ * Nach der Erkennung weiterziehen: Form gleichmÃ¤ÃŸig skalieren, so dass der Haltepunkt `hold` dem Stift folgt.
+ * Fixpunkt: geschlossene Formen â†’ Mitte, offene â†’ Startpunkt.
  */
 export function dragShape(kind: ShapeKind, base: InkPoint[], hold: Pt, pen: Pt): InkPoint[] {
   const xs = base.map((q) => q[0]), ys = base.map((q) => q[1]), b0 = base[0];

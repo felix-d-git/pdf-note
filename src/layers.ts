@@ -42,5 +42,6 @@ export function targetLayer(tool: Tool, layer: Layer): Layer | null {
   if (tool === "lasso" || tool === "form" || tool === "link") return layer;
   if (tool === "sign" || tool === "initials") return 2; // Bild-Objekt
   if (tool === "pen" || tool === "marker") return 3; // Striche landen immer auf Ebene 3 (onAdd)
-  return layer === 1 ? (tool === "eraser" ? 3 : 2) : layer; // wie onAdd/Radierer
+  if (tool === "eraser") return layer === 1 ? 3 : layer; // wie Radierer
+  return 2; // Formen liegen immer auf Ebene 2 (layerOf)
 }

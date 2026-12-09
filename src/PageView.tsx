@@ -4,7 +4,7 @@ import { imageOf, pageKey, subscribe, thumbKey, THUMB_W } from "./render";
 import { z } from "zod";
 import {
   autoLayerFor, box, caretAt, drawItems, fixedWidth, FONT, hitTest, IMAGE_LOADED, inPolygon, isPara, lineHeight, makeSpace, MARKER_OPACITY, moveItem, newId, PARA0, recognize, rotateItem, dragShape,
-  constrain, cutStroke, rotMatrix, scaleItem, shapeProps, scaleMatrix, smoothPt, layerOf, TAGS, textRect, unionBox, type Crop, type InkPoint, type Item, type Layer, type Preset, type Rgb, type ShapeKind, type ShapeOpts, type Tag,
+  constrain, cutStroke, rotMatrix, scaleItem, shapeProps, scaleMatrix, smoothPt, layerOf, STROKES, TAGS, textRect, unionBox, type Crop, type InkPoint, type Item, type Layer, type Preset, type Rgb, type ShapeKind, type ShapeOpts, type Tag,
 } from "./ink";
 import { BetweenHorizontalStart, Check, CircleAlert, CircleHelp, ListTodo, ClipboardPaste, Copy, Crop as CropIcon, ImagePlus, RotateCw, Scissors, SendToBack, BringToFront, Move, SlidersHorizontal, SquareX, Trash, Type, X, type LucideIcon } from "lucide-react";
 import { ColorButton } from "./ColorPicker";
@@ -86,7 +86,7 @@ type Gesture =
   | { t: "draw"; item: Item; hold: { x: number; y: number; timer: number; shape: ShapeKind | null; raw: Item | null; base: InkPoint[] | null } | null }
   | { t: "shape"; item: Item }
   /** `cut` (Teil-Radierer): Original-id → Restteile ([] = ganz weg); `at` = letzte Radierer-Position */
-  | { t: "erase"; ids: Set<number>; l: Layer; cut: Map<number, Item[]> | null; at: [number, number] }
+  | { t: "erase"; ids: Set<number>; l: Layer; pen: boolean; cut: Map<number, Item[]> | null; at: [number, number] }
   /** `fresh`: kein Editor war offen → Klick ohne Ziehen setzt Cursor (neues Textfeld/Absatz bearbeiten) */
   | { t: "lasso"; poly: [number, number][]; rect: boolean; fresh: boolean; add: number[] | null; l: Layer }
   | { t: "tsel"; a: Pos; b: Pos; x: number; y: number; moved: boolean; fresh: boolean }
@@ -522,6 +522,8 @@ export function PageView(p: PageProps) {
       const ex = x0 + ((x - x0) * k) / n, ey = y0 + ((y - y0) * k) / n;
       for (const it of items) {
         if (layerOf(it) !== c.l || c.ids.has(it.id)) continue;
+        // Stift-Radierer: nur Striche und Hervorhebungen; Textfelder, Formen, Bilder nur per Auswahl
+        if (c.pen && !STROKES.includes(it.kind)) continue;
         const cut = c.cut;
         if (!cut || (it.kind !== "ink" && it.kind !== "marker")) {
           // ganzer Strich bzw. Form/Text; im Teil-Modus als leere Restliste → ein Undo-Schritt mit den Teilstücken
@@ -739,7 +741,7 @@ export function PageView(p: PageProps) {
       g.current = { t: "draw", item, hold: { x, y, timer: 0, shape: null, raw: null, base: null } };
       armHold(x, y);
     } else if (t === "eraser") {
-      g.current = { t: "erase", ids: new Set(), l: L === 1 ? 3 : L, cut: p.opts.partial ? new Map() : null, at: [x, y] };
+      g.current = { t: "erase", ids: new Set(), l: L === 1 ? 3 : L, pen: pen3, cut: p.opts.partial ? new Map() : null, at: [x, y] };
       eraseAt(x, y);
       redraw();
     } else if (t === "lasso") {
