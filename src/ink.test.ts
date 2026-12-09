@@ -82,7 +82,8 @@ test("Speicherform passt zur Lade-Prüfung", () => {
 
 test("Ebene: gespeichert, alte Objekte ohne Angabe nach Art", () => {
   expect(toData(it("arrow", [[1, 2], [3, 4]])).layer).toBe(2);
-  expect(toData({ ...it("arrow", [[1, 2], [3, 4]]), layer: 3 }).layer).toBe(3);
+  expect(toData({ ...it("arrow", [[1, 2], [3, 4]]), layer: 3 }).layer).toBe(2); // Formen immer Ebene 2
+  expect(toData({ ...it("text", [[1, 2], [3, 4]]), layer: 2 }).layer).toBe(2);
   const old = { ...toData(it("marker", [[1, 2], [3, 4]])), layer: undefined };
   expect(fromData(ItemData.parse(old)).layer).toBe(3);
   expect(fromData(ItemData.parse({ ...old, kind: "rect", layer: 7 })).layer).toBe(2);
@@ -387,4 +388,14 @@ test("B1 cutStroke: Mitte raus → zwei Teile mit Schnittpunkten auf dem Kreis; 
   const part = { ...s(0.5), points: [[60, 0, 0.44], [100, 0, 0.6]] as InkPoint[] };
   const back = fromData(ItemData.parse(JSON.parse(JSON.stringify(toData(part)))));
   expect(back.points).toEqual(part.points);
+});
+
+test("Marker liegen unter Stift-Strichen, Formen behalten ihre Reihenfolge; Formen immer Ebene 2", async () => {
+  const { inkOrder, layerOf } = await import("./ink");
+  const o = (id: number, kind: Item["kind"], page = 0) => ({ ...it(kind, [[0, 0], [1, 1]]), id, page });
+  const order = inkOrder([o(1, "rect"), o(2, "ink"), o(3, "marker"), o(4, "ink", 1), o(5, "highlight", 1), o(6, "image")]).map((x) => x.id);
+  expect(order).toEqual([1, 3, 2, 5, 4, 6]);
+  expect(layerOf({ kind: "rect", layer: 3 })).toBe(2);
+  expect(layerOf({ kind: "text", layer: 2 })).toBe(2);
+  expect(layerOf({ kind: "ink" })).toBe(3);
 });

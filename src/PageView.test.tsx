@@ -164,7 +164,7 @@ test("Auswahl trifft nur die aktive Ebene", () => {
     id, page: 0, kind, color: [0, 0, 0], opacity: 1, size: 2, simulated: false, points: [[x, 100, 0.5], [x + 20, 120, 0.5]], text: "",
   });
   const init = [obj(1, "ink", 100), obj(2, "rect", 200), obj(3, "rect", 300)];
-  init[2] = { ...obj(3, "rect", 300), layer: 3 }; // manuell auf Ebene 3 gezeichnet
+  init[2] = { ...obj(3, "text", 300), layer: 3 }; // Textfeld auf Ebene 3; Formen liegen immer auf 2
   const page = mount("lasso", 3, init);
   // Maus zieht ein Rechteck über alle drei Objekte
   fire(page, "pointerdown", 50, 50);
@@ -834,4 +834,20 @@ test("B1 Teil-Radierer: teilt den Strich, Form daneben ganz weg – ein onCut; S
   fire(whole, "pointerup", 200, 120, 0);
   expect(removed).toEqual([[1]]);
   expect(cuts).toHaveLength(1);
+});
+
+test("Stift-Radierer löscht nur Striche, nie Textfeld oder Formen; Maus-Radierer weiter alles auf der Ebene", () => {
+  const init = [obj(1, "ink", 100, 100, 300, 100), { ...obj(2, "text", 150, 95, 250, 105), text: "Notiz", layer: 3 as const }];
+  const page = mount("lasso", 3, init, { pen: "eraser" });
+  fire(page, "pointerdown", 200, 80, 1, "pen");
+  fire(page, "pointermove", 200, 120, 1, "pen");
+  fire(page, "pointerup", 200, 120, 0, "pen");
+  expect(removed).toEqual([[1]]);
+  act(() => root.unmount());
+  removed.length = 0;
+  const mouse = mount("eraser", 3, init);
+  fire(mouse, "pointerdown", 200, 80);
+  fire(mouse, "pointermove", 200, 120);
+  fire(mouse, "pointerup", 200, 120, 0);
+  expect(removed.map((r) => [...r].sort())).toEqual([[1, 2]]);
 });

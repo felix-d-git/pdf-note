@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { z } from "zod";
 import {
-  afterDeleteMany, afterInsert, afterMove, afterRotate, box, cropItem, DEFAULT_PRESET, fromData, imageItem, imageMime, ItemData, kindLayer,
+  afterDeleteMany, afterInsert, inkOrder, STROKES, afterMove, afterRotate, box, cropItem, DEFAULT_PRESET, fromData, imageItem, imageMime, ItemData, kindLayer,
   isPara, layerOf, makeSpace, moveItem, newId, PARA0, constrain, SHAPE_OPTS, shapeProps, TAG_COLOR, TAGS, textRect, thumbPick, toData, unionBox, type Item, type Layer, type Pen, type Preset, type ShapeOpts, type Tag,
 } from "./ink";
 import { useDoc } from "./docstore";
@@ -71,7 +71,6 @@ export const toSnap = (r: z.infer<typeof PageState>): Snap => ({ items: r.items.
 const clip: { items: Item[]; text: string | null } = { items: [], text: null };
 
 /** Werkzeug wählt seine Ebene; Auswahl, Radierer (außer auf 1) und Link behalten die aktuelle */
-const STROKES: readonly Item["kind"][] = ["ink", "marker", "highlight"];
 const TOOL_LAYER: Partial<Record<Tool, Layer>> = { pen: 3, marker: 3, line: 2, arrow: 2, rect: 2, ellipse: 2, axes: 2, solid: 2, form: 1, sign: 2, initials: 2 };
 const LAYER_EDGE: Record<Layer, string> = { 1: "var(--ink-3)", 2: "var(--accent-deep)", 3: "var(--accent)" };
 const SHAPES: [Item["kind"], LucideIcon, string][] = [
@@ -263,7 +262,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     if (!dirty || busy.current) return;
     const s = snap;
     try {
-      await invoke("save_pdf", { id, items: s.items.map(toData), target: null, flat: false, force });
+      await invoke("save_pdf", { id, items: inkOrder(s.items).map(toData), target: null, flat: false, force });
       setSaved(s);
       setError(undefined);
     } catch (e) {
@@ -288,7 +287,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     // die offene Datei bleibt unberührt: eingebrannt wären Objekte doppelt, Passwort gilt nur für die neue Datei
     if (target.toLowerCase() === path.toLowerCase()) return setSaveDlg({ ...saveDlg, error: T.ownTarget });
     try {
-      await invoke("save_pdf", { id, items: items.map(toData), target, flat, force: false, password: encrypt ? pw : null });
+      await invoke("save_pdf", { id, items: inkOrder(items).map(toData), target, flat, force: false, password: encrypt ? pw : null });
       setSaveDlg(undefined);
       setError(undefined);
     } catch (e) {
@@ -399,7 +398,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     void pageOp({ op: "rotatePages", indices: ks }, (its) => ks.reduce((all, k) => afterRotate(all, k, sizes[k]?.[1] ?? A4[1]), its));
   const copyPages = async (ks: number[]) => {
     try {
-      await invoke("copy_pages", { id, pages: ks, items: items.filter((it) => ks.includes(it.page)).map(toData) });
+      await invoke("copy_pages", { id, pages: ks, items: inkOrder(items.filter((it) => ks.includes(it.page))).map(toData) });
       pageClip = true;
       return true;
     } catch (e) {
@@ -1412,7 +1411,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                   edit((all) => all.map((x) => (x.id === raw.id ? { ...it, layer: add(raw).layer } : x)));
                 }}
                 onShape={(it) => {
-                  edit((all) => [...all, { ...it, layer: layer === 1 ? kindLayer(it.kind) : layer }]);
+                  const x = { ...it, layer: layer === 1 ? kindLayer(it.kind) : layer };
+                  edit((all) => [...all, x]);
+                  switchLayer(layerOf(x));
                   setTextSel(null);
                   setSelection({ page: i, ids: [it.id] });
                   setTools(afterShape);
