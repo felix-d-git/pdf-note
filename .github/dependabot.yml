@@ -16,8 +16,6 @@ updates:
         update-types: ["version-update:semver-major"]
   - package-ecosystem: "cargo"
     directories:
-      - "/spikes/mupdf-spike"
-      - "/spikes/pdfium-spike"
       - "/src-tauri"
       - "/vendor/mupdf"
     schedule:
