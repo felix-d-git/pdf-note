@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" role="img" aria-label="Architektur: React-Oberfläche in WebView2, Tauri-IPC, Rust-Kern mit MuPDF, OCR, Verschlüsselung und Schwärzen, Ergebnis ist eine einzelne PDF-Datei; kein Netzwerk">
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .t { font-size: 15px; font-weight: 600; }
+    .s { font-size: 12.5px; opacity: .78; }
+    .l { font-size: 12px; font-style: italic; opacity: .85; }
+    .box { fill: none; stroke: #656d76; stroke-width: 1.6; }
+    .grp { fill: none; stroke: #656d76; stroke-width: 1.4; stroke-dasharray: 3 5; }
+    .gl { font-size: 13px; font-weight: 600; opacity: .8; }
+    .ipc { stroke: #0969da; fill: #0969da; }
+    .pdf { stroke: #1a7f37; fill: #1a7f37; }
+    .off { stroke: #cf222e; fill: #cf222e; }
+    .ln { fill: none; stroke-width: 2; stroke-dasharray: 6 6; opacity: .75; }
+    .dot { stroke: none; }
+    .x { fill: none; stroke-width: 2.4; }
+    .cloud { fill: none; stroke-width: 1.8; opacity: .8; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #e6edf3; }
+      .box, .grp { stroke: #9198a1; }
+      .ipc { stroke: #58a6ff; fill: #58a6ff; }
+      .pdf { stroke: #3fb950; fill: #3fb950; }
+      .off { stroke: #ff7b72; fill: #ff7b72; }
+    }
+  </style>
+
+  <!-- Gruppen -->
+  <rect class="grp" x="20" y="20" width="240" height="300" rx="12"/>
+  <text class="gl" x="36" y="42">Oberfläche (WebView2)</text>
+  <rect class="grp" x="340" y="20" width="300" height="300" rx="12"/>
+  <text class="gl" x="356" y="42">Rust-Kern (Tauri)</text>
+
+  <!-- Oberfläche -->
+  <rect class="box" x="36" y="60" width="208" height="244" rx="8"/>
+  <text class="t" x="52" y="88">React / TypeScript</text>
+  <text class="s" x="52" y="114">Tabs und Split View</text>
+  <text class="s" x="52" y="134">Stift- und Maus-Eingabe</text>
+  <text class="s" x="52" y="154">Ebenen, Formen, Notizseiten</text>
+  <text class="s" x="52" y="174">Seitenbilder kommen fertig</text>
+  <text class="s" x="52" y="194">gerendert aus dem Kern</text>
+
+  <!-- Kern -->
+  <rect class="box" x="356" y="60" width="268" height="76" rx="8"/>
+  <text class="t" x="372" y="86">MuPDF</text>
+  <text class="s" x="372" y="108">Rendern, Text, Suche, Speichern</text>
+  <rect class="box" x="356" y="148" width="268" height="52" rx="8"/>
+  <text class="t" x="372" y="172">Tesseract-OCR (lokal)</text>
+  <text class="s" x="372" y="190">in MuPDF eingebaut, auf Anforderung</text>
+  <rect class="box" x="356" y="212" width="268" height="44" rx="8"/>
+  <text class="t" x="372" y="240">AES-256 beim Speichern unter</text>
+  <rect class="box" x="356" y="264" width="268" height="44" rx="8"/>
+  <text class="t" x="372" y="292">Schwärzen (Text + Bildpixel)</text>
+
+  <!-- PDF -->
+  <rect class="box" x="700" y="60" width="240" height="190" rx="8"/>
+  <text class="t" x="716" y="88">Eine PDF-Datei</text>
+  <text class="s" x="716" y="114">Notizen = PDF-Annotationen</text>
+  <text class="s" x="716" y="134">Ebenen = OCGs</text>
+  <text class="s" x="716" y="154">eingefügte Seiten</text>
+  <text class="s" x="716" y="180">keine Zusatzdateien</text>
+  <text class="s" x="716" y="200">Andere PDF-Programme zeigen</text>
+  <text class="s" x="716" y="220">die Notizen ebenfalls</text>
+
+  <!-- Verbindungen -->
+  <g class="ipc"><path class="ln" d="M244 120 H356"><animate attributeName="stroke-dashoffset" from="24" to="0" dur="1.2s" repeatCount="indefinite"/></path></g>
+  <g class="pdf"><path class="ln" d="M624 98 H700"><animate attributeName="stroke-dashoffset" from="24" to="0" dur="1.2s" repeatCount="indefinite"/></path></g>
+
+  <g class="ipc">
+    <circle class="dot" r="5"><animateMotion dur="1.6s" repeatCount="indefinite" path="M244 120 H356"/></circle>
+    <circle class="dot" r="5"><animateMotion dur="1.6s" begin="0.8s" repeatCount="indefinite" path="M356 150 H244"/></circle>
+  </g>
+  <g class="pdf">
+    <circle class="dot" r="5"><animateMotion dur="1.4s" begin="0.4s" repeatCount="indefinite" path="M624 98 H700"/></circle>
+  </g>
+  <text class="l" x="252" y="110">Tauri-IPC</text>
+  <text class="l" x="252" y="140">invoke</text>
+  <text class="l" x="630" y="88">Speichern</text>
+  <text class="l" x="630" y="118">→ PDF</text>
+
+  <!-- Offline -->
+  <rect class="box off" x="20" y="350" width="920" height="100" rx="12" stroke-dasharray="3 5"/>
+  <g class="off">
+    <path class="cloud" d="M80 420 a14 14 0 0 1 4 -27 a20 20 0 0 1 38 -4 a15 15 0 0 1 4 31 z"/>
+    <path class="x" d="M66 440 L140 380"/>
+  </g>
+  <text class="t" x="170" y="388">100 % offline</text>
+  <text class="s" x="170" y="410">Kein Netzwerk: CSP erlaubt nur die App selbst + lokales IPC, keine http-Berechtigung,</text>
+  <text class="s" x="170" y="430">OCR und Verschlüsselung laufen lokal.</text>
+</svg>

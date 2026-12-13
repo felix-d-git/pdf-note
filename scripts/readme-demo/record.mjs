@@ -8,7 +8,7 @@ const { GIFEncoder, quantize, applyPalette } = gifenc;
 import pngjs from "pngjs";
 const { PNG } = pngjs;
 import { createServer } from "vite";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -20,10 +20,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DOC = { zoom: 1, left: 0, top: 0, layer: 3, mouse: "lasso", pen: "pen" };
 const file = (name) => ({ path: `C:\\Uni\\${name}`, ...DOC });
 
-async function open(browser, { files = ["Mechanik.pdf"], theme = "dark", split = false, side = true } = {}) {
+async function open(browser, { files = ["Mechanik.pdf"], theme = "dark", split = false, side = true, mock } = {}) {
   const page = await browser.newPage({ viewport: VIEW, locale: "de-DE", colorScheme: theme === "light" ? "light" : "dark" });
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
   await page.addInitScript({ path: fileURLToPath(new URL("mock.js", import.meta.url)) });
+  for (const m of [mock ?? []].flat()) await page.addInitScript({ path: fileURLToPath(new URL(m, import.meta.url)) });
   await page.addInitScript((s) => {
     if (sessionStorage.getItem("demo")) return;
     sessionStorage.setItem("demo", "1");
@@ -276,6 +277,16 @@ const SCENES = {
 };
 
 const OPTS = { tabs: { files: ["Mechanik.pdf", "Paper.pdf"], split: true } };
+
+// weitere Szenen: scenes/<name>.mjs mit `export default async (page, h) => …` und optional `export const opts`
+// (opts wie bei open(); `mock: "mock-<name>.js"` lädt eine Backend-Erweiterung, siehe window.__demo in mock.js)
+const h = { pointer, at, write, smooth, wobblyEllipse, center, caption, key, wait, tick, sleep };
+for (const f of readdirSync(new URL("scenes/", import.meta.url)).filter((f) => f.endsWith(".mjs"))) {
+  const m = await import(new URL(`scenes/${f}`, import.meta.url));
+  const name = f.slice(0, -4);
+  SCENES[name] = (page) => m.default(page, h);
+  if (m.opts) OPTS[name] = m.opts;
+}
 
 // ---------- Aufnahme → GIF ----------
 // Einzelbilder mit virtueller Uhr: Live-Screencast bremst den Renderer so stark (Lücken bis 450 ms),
