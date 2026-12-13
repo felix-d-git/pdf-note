@@ -107,6 +107,7 @@
 
   const docs = new Map(); // id → { path, sizes }
   function figure(c, f) {
+    if (window.__demo.figures[f.kind]) return window.__demo.figures[f.kind](c, f);
     c.save();
     c.strokeStyle = "#9ca3af";
     c.lineWidth = 0.6;
@@ -226,6 +227,8 @@
     },
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+  // Erweiterungen der Szenen (mock-*.js laufen danach): eigene Demo-PDFs in DOCS, Handler ersetzen/ergänzen, eigene Abbildungen
+  window.__demo = { DOCS, handlers, docs, para, layout, figures: {} };
 
   // sichtbarer Zeiger (Screenshots zeigen keinen Mauszeiger): Punkt folgt Maus/Stift, Ring beim Klick
   addEventListener("DOMContentLoaded", () => {
