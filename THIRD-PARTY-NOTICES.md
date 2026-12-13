@@ -93,3 +93,5 @@ Vollständige Liste mit Versionen: `docs/LIZENZ-AUDIT.md`, Anhang A (Stand Versi
 NSIS-Installer-Stub (zlib/libpng-Lizenz) und die Tauri-NSIS-Erweiterungen (MIT OR Apache-2.0) werden von `tauri build` erzeugt.
 
 Nur zur Entwicklung (nicht ausgeliefert): Vite, Vitest, jsdom (DOM für Komponententests), TypeScript, ESLint, typescript-eslint (MIT bzw. Apache-2.0).
+
+Nur für die README-Animationen (`scripts/readme-demo/`, nicht ausgeliefert): playwright-core (Apache-2.0), gifenc (MIT), pngjs (MIT). Die Demo-Seiten in `docs/readme/*.gif` zeichnet ein simuliertes Backend (`mock.js`), keine fremden PDFs.

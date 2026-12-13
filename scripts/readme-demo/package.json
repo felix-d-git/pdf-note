@@ -1,0 +1,12 @@
+{
+  "name": "pdf-note-readme-demo",
+  "private": true,
+  "type": "module",
+  "description": "Nimmt die README-Animationen aus der echten Oberfläche auf (Backend simuliert)",
+  "scripts": { "record": "node record.mjs" },
+  "devDependencies": {
+    "gifenc": "^1.0.3",
+    "playwright-core": "^1.57.0",
+    "pngjs": "^7.0.0"
+  }
+}
