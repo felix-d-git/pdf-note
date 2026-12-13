@@ -48,6 +48,7 @@
     const pars = [...new Set(L.filter((l) => l.par !== undefined).map((l) => l.par))];
     const par = pars[edit.para];
     const at = L.findIndex((l) => l.par === par), first = L[at];
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- text/boxes/par werden bewusst weggelassen
     const { text, y, boxes, par: _p, ...o } = first;
     const fresh = [];
     P(fresh, par, edit.text, y, o);

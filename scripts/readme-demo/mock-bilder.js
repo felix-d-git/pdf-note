@@ -3,7 +3,7 @@
   const { DOCS, handlers, docs, para, layout, figures } = window.__demo;
 
   DOCS["Vertrag.pdf"] = [
-    (L, F) => {
+    (L) => {
       L.push({ text: "Mustermann Wohnen GmbH · Musterstraße 12 · 00000 Musterstadt", x: 64, y: 70, size: 10, sans: true, color: "#6b7280" });
       L.push({ text: "Mietvertrag", x: 64, y: 120, size: 24, bold: true });
       para(L, "Zwischen der Mustermann Wohnen GmbH (Vermieter) und Max Mustermann, Beispielweg 1, 12345 Musterstadt (Mieter) wird folgender Vertrag geschlossen.", 148);
