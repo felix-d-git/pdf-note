@@ -17,6 +17,7 @@ src-tauri/gen/
 !/THIRD-PARTY-LICENSES/webview2-*
 !/THIRD-PARTY-LICENSES/URW-*
 !/THIRD-PARTY-LICENSES/mupdf-core-*
+!/THIRD-PARTY-LICENSES/code-snippets-*
 
 # Persönliche Tool-Konfiguration (Claude Code), bleibt lokal
 CLAUDE.md
