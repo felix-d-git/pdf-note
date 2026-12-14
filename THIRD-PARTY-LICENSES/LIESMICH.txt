@@ -39,10 +39,12 @@ URW-Base35-OFL-1.1.txt         URW-Base-35-Schriften in MuPDF (resources/fonts/u
                                von ArtifexSoftware/mupdf resources/fonts/urw/OFL.txt
 URW-Base35-AGPL-Font-Exception.txt  dieselben Schriften alternativ: AGPL-3.0 mit Font-Ausnahme
                                (ArtifexSoftware/urw-base35-fonts LICENSE, Commit 9927f3c)
+code-snippets-NOTICES.txt      im Quelltext von PDF Note übernommene Formeln/Idiome: perfect-freehand (MIT),
+                               PNPOLY (W. Randolph Franklin) / formulas and idioms adopted in the PDF Note source
 
 Die Tesseract-Sprachdaten (Apache-2.0) haben ihre Lizenz im Ordner tessdata.
 The Tesseract language data (Apache-2.0) carries its license in the tessdata folder.
 
-Eingecheckt sind nur LIESMICH.txt, leptonica-*, libjpeg-*, freetype-*, webview2-*, URW-* und mupdf-core-*
+Eingecheckt sind nur LIESMICH.txt, leptonica-*, libjpeg-*, freetype-*, webview2-*, URW-*, mupdf-core-* und code-snippets-*
 (keine Quelle im Build).
 Bei einem Versionssprung dieser Bibliotheken die Texte am Upstream-Tag prüfen.

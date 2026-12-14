@@ -19,6 +19,12 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}\target
     steps:
       - uses: actions/checkout@v7
+      # #51/#24 (AGPL-3.0 §6): ein Auto-Release per GITHUB_TOKEN löst release-source.yml nicht aus (kein SOURCE.md,
+      # keine MuPDF-Quellen am Release) und hebt nur den Tag, nicht die App-Version. Releases nur manuell.
+      - name: Kein Auto-Release
+        shell: bash
+        run: |
+          [ ! -e .github/workflows/auto-release.yml ] || { echo "::error::.github/workflows/auto-release.yml verboten (#51, AGPL §6)"; exit 1; }
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
