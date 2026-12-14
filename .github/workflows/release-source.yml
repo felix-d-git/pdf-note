@@ -52,6 +52,18 @@ jobs:
           tool: cargo-about
       - run: npm ci
       - run: npm run tauri build
+      # #51/#7: kein Release-Installer ohne Lizenzsammlung (<Installationsordner>\licenses), wie in windows.yml
+      - name: Lizenztexte im Installer
+        shell: bash
+        run: |
+          exe=$(ls target/release/bundle/nsis/*-setup.exe)
+          7z l "$exe" | tr '\\' / > installer.txt
+          miss=0
+          for f in THIRD-PARTY-LICENSES/*; do
+            grep -qF "licenses/${f##*/}" installer.txt || { echo "fehlt im Installer: ${f##*/}"; miss=1; }
+          done
+          [ "$miss" = 0 ] || { cat installer.txt; exit 1; }
+          echo "$(ls THIRD-PARTY-LICENSES | wc -l) Lizenzdateien im Installer"
       - name: Installer umbenennen + SHA256SUMS
         shell: bash
         run: |
