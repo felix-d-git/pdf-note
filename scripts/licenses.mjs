@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 
 const OUT = "THIRD-PARTY-LICENSES";
 /** eingecheckt (siehe .gitignore und LIESMICH.txt), alles andere in OUT ist erzeugt */
-const STATIC = /^(LIESMICH\.txt|leptonica-|libjpeg-|freetype-|webview2-|URW-|mupdf-core-)/;
+const STATIC = /^(LIESMICH\.txt|leptonica-|libjpeg-|freetype-|webview2-|URW-|mupdf-core-|code-snippets-)/;
 /** MuPDF-thirdparty, die libmupdf unter MSVC nicht referenziert (nur Viewer mupdf-gl / Netzwerk) */
 const MUPDF_SKIP = new Set(["curl", "freeglut"]);
 const LICENSE_FILE = /^(COPYING|LICEN[CS]E|NOTICE)/i;
@@ -90,7 +90,7 @@ writeFileSync(join(OUT, "SOURCE.md"), readFileSync("SOURCE.md", "utf8").replaceA
 const want = ["rust-crates.html", "rust-std-COPYRIGHT.html", "npm-bundle.md", "mupdf-COPYING.txt", "PDF-Note-LICENSE-AGPL-3.0.txt",
   "PDF-Note-LICENSE-ADDITIONAL-PERMISSION.md", "tailwindcss-LICENSE.txt", "SOURCE.md",
   "mupdf-core-NOTICES.txt", "mupdf-harfbuzz-ms-use-COPYING.txt", "leptonica-LICENSE.txt", "libjpeg-IJG-README.txt", "freetype-GPLv2.TXT", "webview2-sdk-LICENSE.txt",
-  "URW-Base35-OFL-1.1.txt", "URW-Base35-AGPL-Font-Exception.txt"];
+  "URW-Base35-OFL-1.1.txt", "URW-Base35-AGPL-Font-Exception.txt", "code-snippets-NOTICES.txt"];
 const files = readdirSync(OUT);
 for (const f of want) if (!files.includes(f) || !statSync(join(OUT, f)).size) fail(`${f} fehlt oder ist leer`);
 if (!files.some((f) => f.startsWith("font-"))) fail("keine Schriftlizenz gefunden");
