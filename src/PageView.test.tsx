@@ -55,7 +55,7 @@ const removed: number[][] = [];
 const cuts: Map<number, Item[]>[] = [];
 
 /** `pen` = Werkzeug des Stifts (Automatik), sonst gilt `start` für alle Geräte */
-function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS }: { start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
+function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS, version = 0, onLost }: { version?: number; onLost?: (t: string) => void; start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
   const [items, setItems] = useState<Item[]>(init);
   const [layer, setLayer] = useState<Layer>(layer0);
   const [tool, st] = useState(start);
@@ -63,7 +63,7 @@ function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEF
   useEffect(() => void Object.assign(ui, { added: items, setTool: st, setLayer, selected, layer }), [items, selected, layer]);
   return (
     <PageView
-      doc={1} index={0} size={[600, 800]} zoom={1} version={0} items={items} selected={selected} tool={tool} penTool={pen ?? tool} typers={new Map()}
+      doc={1} index={0} size={[600, 800]} zoom={1} version={version} onLost={onLost} items={items} selected={selected} tool={tool} penTool={pen ?? tool} typers={new Map()}
       preset={preset} marker={DEFAULT_PRESET} textSize={14} settings={settings}
       onAdd={(it, raw) => (lastAdd.push(it), raws.push(raw), setItems((xs) => [...xs, it]))}
       onShape={(it) => (shapes.push(it), setItems((xs) => [...xs, it]), setSel([it.id]))} onRemove={(ids) => void removed.push(ids)}
@@ -850,4 +850,37 @@ test("Stift-Radierer löscht nur Striche, nie Textfeld oder Formen; Maus-Radiere
   fire(mouse, "pointermove", 200, 120);
   fire(mouse, "pointerup", 200, 120, 0);
   expect(removed.map((r) => [...r].sort())).toEqual([[1, 2]]);
+});
+
+test("#85 Strg+S im Textfeld erreicht die Speichern-Tastatur, andere Kürzel bleiben im Feld", () => {
+  const page = mount("lasso");
+  fire(page, "pointerdown", 100, 100);
+  fire(page, "pointerup", 100, 100, 0);
+  const ta = host.querySelector("textarea") as HTMLTextAreaElement;
+  const seen: string[] = [];
+  const on = (e: KeyboardEvent) => void seen.push(e.key);
+  window.addEventListener("keydown", on);
+  for (const key of ["z", "s"]) act(() => void ta.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
+  window.removeEventListener("keydown", on);
+  expect(seen).toEqual(["s"]);
+});
+
+test("#85 Absatz-Editor, den ein neuer Seitenstand schließt, gibt den getippten Text zurück", async () => {
+  const para = { bbox: [50, 100, 250, 130], text: "alt", font: "Helvetica", size: 12, color: [0, 0, 0] };
+  backend.reply = (c) => Promise.resolve(c === "text_paragraphs" ? [para] : c === "text_chars" ? [{ text: "alt", boxes: [[50, 100, 250, 130]] }] : []);
+  const lost: string[] = [];
+  root = createRoot(host);
+  const render = (version: number) => act(() => root.render(<Page start="lasso" layer={1} version={version} onLost={(t) => void lost.push(t)} />));
+  render(0);
+  await tick();
+  const page = host.querySelector("[data-page]") as HTMLDivElement;
+  fire(page, "pointerdown", 60, 105);
+  fire(page, "pointerup", 60, 105, 0);
+  const ta = host.querySelector("textarea") as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(ta, "neu getippt");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  render(1);
+  expect(lost).toEqual(["neu getippt"]);
 });

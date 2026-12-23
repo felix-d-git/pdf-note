@@ -1,6 +1,7 @@
+/* eslint-disable react-hooks/immutability, react-hooks/refs -- Zwischenablage ist bewusst modulweit, Refs nur in Ereignissen; früher wegen try/finally ohnehin nicht analysiert */
 import { invoke } from "@tauri-apps/api/core";
 import { message, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import {
   ArrowDown, ArrowUp, ArrowUpRight, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
@@ -13,7 +14,7 @@ import {
   afterDeleteMany, afterInsert, inkOrder, STROKES, afterMove, afterRotate, box, cropItem, DEFAULT_PRESET, fromData, imageItem, imageMime, ItemData, kindLayer,
   isPara, layerOf, makeSpace, moveItem, newId, PARA0, constrain, SHAPE_OPTS, shapeProps, TAG_COLOR, TAGS, textRect, thumbPick, toData, unionBox, type Item, type Layer, type Pen, type Preset, type ShapeOpts, type Tag,
 } from "./ink";
-import { useDoc } from "./docstore";
+import { idle, newQueue, peekDoc, reshapes, run, staleOp, useDoc, type Queue } from "./docstore";
 import { onlyActivates } from "./tabs";
 import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, on, pwProblem, Toast, useOutside } from "./ui";
 import { T, tip } from "./i18n";
@@ -51,6 +52,8 @@ const A4: [number, number] = [595, 842];
 /** Ein Stand für Undo/Redo: Objekte + Seitenstand im Backend (rev) + Seitengrößen. */
 export interface Snap { items: Item[]; rev: number; sizes: [number, number][] }
 interface History { list: Snap[]; at: number }
+interface DocState { hist: History; saved: Snap; version: number; q: Queue }
+const top = (h: History) => h.list[h.at] ?? EMPTY;
 const HISTORY_MAX = 200;
 const EMPTY: Snap = { items: [], rev: 0, sizes: [] };
 /** Stift aktiv = gleiche Farbe + Breite (Leiste speichert Werte, keine Ids) */
@@ -103,6 +106,8 @@ async function blobToB64(b: Blob): Promise<string> {
 /** Was App von einem Dokument braucht (Speichern-Nachfrage beim Schließen/Beenden). */
 export interface DocApi {
   save: () => Promise<void>;
+  /** Vor dem Schließen: offenes Feld übernehmen, Warteschlange abwarten. `true` = ungespeichert, `null` = dabei ging etwas schief */
+  leave: () => Promise<boolean | null>;
   /** Bild an Bildschirmstelle (client px) einfügen; ohne Stelle mittig. false = keine eigene Seite dort */
   dropImage: (b64: string, x?: number, y?: number) => Promise<boolean>;
   /** Ansicht für die Sitzung (Seite/Scroll, Zoom, Ebene, Werkzeug je Gerät) */
@@ -119,9 +124,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   style: CSSProperties; apis: Map<string, DocApi>; sideOpen: boolean; onSide: () => void;
   onDirty: (id: number, dirty: boolean) => void; onFocus: () => void;
 }) {
-  // Undo, Speicherstand, Seitenstand und Sperre teilt sich jede Ansicht dieses Dokuments (gleiche PDF in beiden Hälften)
-  const [doc, setDoc] = useDoc(id, () => ({ hist: { list: [init], at: 0 } as History, saved: init, version: 0, busy: { current: false } }));
-  const { hist, saved, version, busy } = doc;
+  // Undo, Speicherstand, Seitenstand und Warteschlange teilt sich jede Ansicht dieses Dokuments (gleiche PDF in beiden Hälften)
+  const [doc, setDoc] = useDoc(id, (): DocState => ({ hist: { list: [init], at: 0 }, saved: init, version: 0, q: newQueue() }));
+  const { hist, saved, version } = doc;
   const setHist = (f: (h: History) => History) => setDoc((d) => ({ ...d, hist: f(d.hist) }));
   const setSaved = (s: Snap) => setDoc((d) => ({ ...d, saved: s }));
   const setVersion = (f: (v: number) => number) => setDoc((d) => ({ ...d, version: f(d.version) }));
@@ -189,7 +194,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   const [renaming, setRenaming] = useState(-1);
   /** Markdown-Quelltext der aktuellen Seite (`null` = keine Markdown-Seite) und offener Editor. */
   const [md, setMd] = useState<string | null>(null);
-  const [mdEdit, setMdEdit] = useState<{ page: number; source: string; insert: boolean; orig?: string }>();
+  // `from` = Inhalt beim Öffnen (abweichend = ungespeichert), `shape` = Seitenstand, zu dem `page` gehört
+  const [mdEdit, setMdEdit] = useState<{ page: number; source: string; insert: boolean; orig?: string; from: string; shape: number }>();
+  const mdRef = useRef(mdEdit);
+  useLayoutEffect(() => void (mdRef.current = mdEdit), [mdEdit]);
+  const mdApply = useRef<Promise<boolean>>(null);
+  const root = useRef<HTMLDivElement>(null);
   // Passwort nur in diesem Zustand, verworfen beim Schließen des Dialogs
   /** Adresse, die nach Rückfrage im Standard-Browser geöffnet wird */
   const [openUrl, setOpenUrl] = useState<string>();
@@ -262,27 +272,67 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     if (l) switchLayer(l);
   };
 
-  async function save(force = false): Promise<void> {
-    // während Seitenoperation/Undo passen die Objekte nicht zum Seitenstand im Backend
-    if (!dirty || busy.current) return;
-    const s = snap;
+  const peek = () => peekDoc<DocState>(id);
+  /** Stand, auf den sich die Seitennummern/Koordinaten einer jetzt ausgelösten Operation beziehen */
+  const mark = () => {
+    const d = peek();
+    return { rev: d ? top(d.hist).rev : 0, shape: d?.q.shape ?? 0 };
+  };
+  const unsaved = () => {
+    const d = peek();
+    return !!d && top(d.hist) !== d.saved;
+  };
+  const mdChanged = () => !!mdRef.current && mdRef.current.source !== mdRef.current.from;
+  /** offenes Eingabefeld dieser Ansicht übernehmen (Textfeld, Absatz, Formularfeld übernehmen beim Verlassen) */
+  const flush = () => {
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && root.current?.contains(a) && inField(a)) a.blur();
+  };
+
+  async function write(force = false): Promise<void> {
+    const d = peek();
+    if (!d) return;
+    const s = top(d.hist), fails = d.q.fails;
+    if (s === d.saved) return;
     try {
       await invoke("save_pdf", { id, items: inkOrder(s.items).map(toData), target: null, flat: false, force });
       setSaved(s);
-      setError(undefined);
+      if (d.q.fails === fails) setError(undefined);
     } catch (e) {
       if (!force && String(e) === "EXTERN_GEAENDERT") {
         const r = await message(T.extern, { title: "PDF Note", kind: "warning", buttons: { ok: T.saveAnyway, cancel: T.cancel } });
-        if (r === T.saveAnyway) return save(true);
+        if (r === T.saveAnyway) return write(true);
         setError("Nicht gespeichert: Datei extern geändert");
       } else setError(`Speichern fehlgeschlagen: ${String(e)}`);
       throw e;
     }
   }
 
+  /** Erfüllt sich erst, wenn wirklich alles gespeichert ist; sonst Fehler (Schließen bricht dann ab). */
+  async function save(): Promise<void> {
+    const q = peek()?.q;
+    if (!q) return;
+    const fails = q.fails;
+    flush();
+    if (mdChanged() && !(await saveMarkdown())) throw new Error("Markdown nicht übernommen");
+    do await run(q, () => write());
+    while (q.n || unsaved());
+    if (q.fails !== fails) throw new Error("Eingabe nicht übernommen");
+  }
+
+  async function leave(): Promise<boolean | null> {
+    const q = peek()?.q;
+    if (!q) return false;
+    const fails = q.fails;
+    flush();
+    await idle(q);
+    return q.fails !== fails ? null : unsaved() || mdChanged();
+  }
+
   /** Speichern unter: neue Datei, optional eingebrannt und/oder mit Passwort. Weitergearbeitet wird an der offenen PDF. */
   async function saveAs() {
-    if (busy.current || !saveDlg) return;
+    const q = peek()?.q;
+    if (!q || !saveDlg) return;
     const { flat, encrypt, pw, pw2 } = saveDlg;
     const bad = encrypt ? pwProblem(pw, pw2) : undefined;
     if (bad) return setSaveDlg({ ...saveDlg, error: bad });
@@ -291,8 +341,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     if (!target) return;
     // die offene Datei bleibt unberührt: eingebrannt wären Objekte doppelt, Passwort gilt nur für die neue Datei
     if (target.toLowerCase() === path.toLowerCase()) return setSaveDlg({ ...saveDlg, error: T.ownTarget });
+    flush();
+    if (mdChanged() && !(await saveMarkdown())) return;
     try {
-      await invoke("save_pdf", { id, items: inkOrder(items).map(toData), target, flat, force: false, password: encrypt ? pw : null });
+      await run(q, () => invoke("save_pdf", {
+        id, items: inkOrder(top(peek()?.hist ?? hist).items).map(toData), target, flat, force: false, password: encrypt ? pw : null,
+      }));
       setSaveDlg(undefined);
       setError(undefined);
     } catch (e) {
@@ -300,61 +354,67 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     }
   }
 
-  /** Seitenoperation im Backend; Objekte werden mit umnummeriert, Objekte einer eingefügten PDF kommen dazu. */
-  async function pageOp(op: object, remap: (items: Item[], inserted: number) => Item[], keepSel = false): Promise<boolean> {
-    if (busy.current) return false;
-    busy.current = true;
-    try {
-      const r = PageState.parse(await invoke("page_op", { id, op }));
-      setHist((h) => push(h, {
-        items: [...remap((h.list[h.at] ?? EMPTY).items, r.inserted), ...r.items.map(fromData)], rev: r.rev, sizes: r.sizes,
-      }));
-      setVersion((v) => v + 1);
-      // Original-Objekte nur verschoben/skaliert/gedreht: Indizes bleiben → Auswahl bleibt
-      if (!keepSel) clearSel();
-      setError(r.warning ? `Hinweis: ${r.warning}` : undefined);
-      return true;
-    } catch (e) {
-      setError(`Seitenoperation fehlgeschlagen: ${String(e)}`);
-      return false;
-    } finally {
-      busy.current = false;
-    }
+  /** Getippten Text, der nicht übernommen werden kann, nicht wegwerfen */
+  const rescue = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
+
+  /**
+   * Seitenoperation im Backend; Objekte werden mit umnummeriert, Objekte einer eingefügten PDF kommen dazu.
+   * Läuft schon etwas, wartet sie; passt `base` dann nicht mehr, gibt es eine Meldung statt einer Wirkung.
+   */
+  function pageOp(
+    op: { op: string; insert?: boolean; edit?: TextEdit } & Record<string, unknown>,
+    remap: (items: Item[], inserted: number) => Item[], keepSel = false, base = mark(),
+  ): Promise<boolean> {
+    const q = peek()?.q;
+    if (!q) return Promise.resolve(false);
+    const fails = q.fails;
+    return run(q, async () => {
+      if (!peek()) return false;
+      const fail = (msg: string) => {
+        q.fails++;
+        const text = op.edit?.text;
+        if (text) rescue(text);
+        setError(text ? `${msg} ${T.textLost}` : msg);
+        return false;
+      };
+      if (staleOp(op, base, mark())) return fail(T.opStale);
+      try {
+        const r = PageState.parse(await invoke("page_op", { id, op }));
+        setHist((h) => push(h, {
+          items: [...remap(top(h).items, r.inserted), ...r.items.map(fromData)], rev: r.rev, sizes: r.sizes,
+        }));
+        if (reshapes(op)) q.shape++;
+        setVersion((v) => v + 1);
+        // Original-Objekte nur verschoben/skaliert/gedreht: Indizes bleiben → Auswahl bleibt
+        if (!keepSel) clearSel();
+        if (r.warning) setError(`Hinweis: ${r.warning}`);
+        else if (q.fails === fails) setError(undefined);
+        return true;
+      } catch (e) {
+        return fail(`Seitenoperation fehlgeschlagen: ${String(e)}`);
+      }
+    });
   }
 
-  // Feldwerte nacheinander: pageOp verwirft Aufrufe, solange eine Operation läuft (Tab → nächstes Feld)
-  const fieldQ = useRef(Promise.resolve());
-  const fieldN = useRef(0);
-  // Strg+S im Feld: erst Wert übernehmen, gespeichert wird im ersten Render mit dem neuen Stand
-  const saveSoon = useRef(false);
-  const [, rerender] = useReducer((n: number) => n + 1, 0);
-  const setField = (page: number, xref: number, value: string) => {
-    fieldN.current++;
-    fieldQ.current = fieldQ.current
-      .then(async () => {
-        // Undo/Einfügen läuft noch → warten statt den Wert zu verwerfen
-        while (busy.current) await new Promise((r) => setTimeout(r, 50));
-        await pageOp({ op: "field", page, xref, value }, (its) => its);
-      })
-      .finally(() => {
-        if (--fieldN.current === 0 && saveSoon.current) rerender();
-      });
-  };
-  useEffect(() => {
-    if (!saveSoon.current || fieldN.current || busy.current) return;
-    saveSoon.current = false;
-    void save().catch(() => {});
-  });
+  const setField = (page: number, xref: number, value: string) => void pageOp({ op: "field", page, xref, value }, (its) => its);
 
   const insertBlank = (template?: string) => {
     const at = Math.min(current + 1, sizes.length);
     const [width, height] = sizes[current] ?? A4;
     void pageOp({ op: "blank", at, width, height, template }, (its) => afterInsert(its, at, 1));
   };
-  const saveMarkdown = async () => {
-    if (!mdEdit) return;
-    const { page, source, insert, orig } = mdEdit;
-    if (source === orig) return setMdEdit(undefined);
+  const openMd = (page: number, source: string, insert: boolean) =>
+    ({ page, source, insert, orig: insert ? undefined : source, from: source, shape: peek()?.q.shape ?? 0 });
+  async function applyMd(): Promise<boolean> {
+    const m = mdRef.current;
+    if (!m) return true;
+    const { page, source, insert, orig, shape } = m;
+    const close = () => {
+      mdRef.current = undefined;
+      setMdEdit(undefined);
+      return true;
+    };
+    if (source === orig) return close();
     // Fehler → Editor bleibt offen, Text geht nicht verloren
     let fs: Formula[] = [];
     try {
@@ -362,10 +422,18 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     } catch {
       // ohne MathJax: Formeln roh als Code
     }
-    if (!(await pageOp({ op: "markdown", page, source, insert, formulas: fs }, (its) => (insert ? afterInsert(its, page, 1) : its)))) return;
-    setMdEdit(undefined);
+    const op = { op: "markdown", page, source, insert, formulas: fs };
+    if (!(await pageOp(op, (its) => (insert ? afterInsert(its, page, 1) : its), false, { rev: 0, shape }))) return false;
     if (insert) requestAnimationFrame(() => goTo(page));
-  };
+    // während des Wartens weitergetippt → Editor bleibt mit dem neuen Text offen
+    const later = mdRef.current;
+    if (!later || later.source === source) return close();
+    mdRef.current = { ...later, insert: false, orig: source, from: source, shape: peek()?.q.shape ?? 0 };
+    setMdEdit(mdRef.current);
+    return true;
+  }
+  /** nie zweimal gleichzeitig (Fertig, dann sofort Schließen → Seite doppelt) */
+  const saveMarkdown = () => (mdApply.current ??= applyMd().finally(() => void (mdApply.current = null)));
 
   // Lesezeichen + Markdown-Quelltext nach jeder Seitenoperation/Undo neu lesen
   useEffect(() => {
@@ -387,8 +455,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     return ok;
   };
   const insertFile = async (at: number, name: string, extensions: string[]) => {
+    const base = mark();
     const p = await openDialog({ filters: [{ name, extensions }] });
-    if (typeof p === "string") await pageOp({ op: "insertFile", at, path: p }, (its, n) => afterInsert(its, at, n));
+    if (typeof p === "string") await pageOp({ op: "insertFile", at, path: p }, (its, n) => afterInsert(its, at, n), false, base);
   };
   const rotate = () => {
     const k = current, h = sizes[k]?.[1] ?? A4[1];
@@ -396,28 +465,40 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   };
   const tsel = thumbSel.v === version ? thumbSel.sel : [];
   const tmax = Math.max(...tsel);
-  const deletePages = (ks: number[]) => {
-    if (ks.length && ks.length < sizes.length) void pageOp({ op: "deletePages", indices: ks }, (its) => afterDeleteMany(its, ks));
+  const deletePages = (ks: number[], base = mark()) => {
+    if (ks.length && ks.length < sizes.length) void pageOp({ op: "deletePages", indices: ks }, (its) => afterDeleteMany(its, ks), false, base);
   };
   const rotatePages = (ks: number[]) =>
     void pageOp({ op: "rotatePages", indices: ks }, (its) => ks.reduce((all, k) => afterRotate(all, k, sizes[k]?.[1] ?? A4[1]), its));
-  const copyPages = async (ks: number[]) => {
-    try {
-      await invoke("copy_pages", { id, pages: ks, items: inkOrder(items.filter((it) => ks.includes(it.page))).map(toData) });
-      pageClip = true;
-      return true;
-    } catch (e) {
-      setError(`Kopieren fehlgeschlagen: ${String(e)}`);
-      return false;
-    }
+  const copyPages = (ks: number[], base = mark()): Promise<boolean> => {
+    const q = peek()?.q;
+    if (!q) return Promise.resolve(false);
+    return run(q, async () => {
+      const d = peek();
+      if (!d) return false;
+      if (q.shape !== base.shape) {
+        setError(T.opStale);
+        return false;
+      }
+      try {
+        await invoke("copy_pages", { id, pages: ks, items: inkOrder(top(d.hist).items.filter((it) => ks.includes(it.page))).map(toData) });
+        pageClip = true;
+        return true;
+      } catch (e) {
+        setError(`Kopieren fehlgeschlagen: ${String(e)}`);
+        return false;
+      }
+    });
   };
   /** Einfügen nach Seite `after` (Zwischenablage aus beliebigem Dokument) */
-  const pastePages = (after: number) => pageOp({ op: "paste", at: after + 1 }, (its, n) => afterInsert(its, after + 1, n));
+  const pastePages = (after: number, base = mark()) => pageOp({ op: "paste", at: after + 1 }, (its, n) => afterInsert(its, after + 1, n), false, base);
   const cutPages = async (ks: number[]) => {
-    if (ks.length < sizes.length && (await copyPages(ks))) deletePages(ks);
+    const base = mark();
+    if (ks.length < sizes.length && (await copyPages(ks, base))) deletePages(ks, base);
   };
   const duplicatePages = async (ks: number[]) => {
-    if (await copyPages(ks)) await pastePages(Math.max(...ks));
+    const base = mark();
+    if (await copyPages(ks, base)) await pastePages(Math.max(...ks), base);
   };
   const clickThumb = (i: number) => (e: React.MouseEvent) => {
     setThumbSel({ v: version, sel: thumbPick(tsel, thumbSel.anchor, i, e.ctrlKey || e.metaKey, e.shiftKey), anchor: e.shiftKey ? thumbSel.anchor : i });
@@ -441,7 +522,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     const pg = e.target instanceof Element && !e.target.closest("textarea,input,[contenteditable]") ? e.target.closest("[data-page]") : null;
     const i = Number(pg?.getAttribute("data-page") ?? NaN);
     if ((tool !== "lasso" && penTool !== "lasso") || !Number.isInteger(i)) return;
-    void mdOf(i).then((md) => md !== null && setMdEdit((m) => m ?? { page: i, source: md, insert: false, orig: md }));
+    void mdOf(i).then((md) => md !== null && setMdEdit((m) => m ?? openMd(i, md, false)));
   };
   useOutside(!!tmenu, (t) => !!t.closest("[data-tmenu]"), () => setTmenu(undefined));
   useEffect(() => {
@@ -453,24 +534,44 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   const movePage = (from: number, to: number) => void pageOp({ op: "move", from, to }, (its) => afterMove(its, from, to));
 
   /** Undo/Redo: Seitenstand im Backend mitziehen, wenn er sich unterscheidet. */
-  async function travel(to: number) {
-    if (busy.current || to < 0 || to >= hist.list.length || to === hist.at) return;
-    const target = hist.list[to];
-    if (!target) return;
-    if (target.rev !== snap.rev) {
-      busy.current = true;
-      try {
-        await invoke("goto_rev", { id, rev: target.rev });
+  function travel(dir: 1 | -1) {
+    const d = peek();
+    if (!d) return;
+    const q = d.q;
+    const step = async () => {
+      const h = peek()?.hist;
+      if (!h) return;
+      const from = top(h), to = h.at + dir, target = h.list[to];
+      if (!target) return;
+      if (target.rev !== from.rev) {
+        try {
+          await invoke("goto_rev", { id, rev: target.rev });
+        } catch (e) {
+          return setError(`Rückgängig nicht möglich: ${String(e)}`);
+        }
+        const now = peek();
+        if (!now) return;
+        // während des Ladens gezeichnet → der Strich zählt: Backend zurück, Undo verwerfen
+        if (top(now.hist) !== from) {
+          try {
+            await invoke("goto_rev", { id, rev: from.rev });
+            setVersion((v) => v + 1);
+            return setError(T.undoAborted);
+          } catch (e) {
+            // Backend bleibt auf dem Zielstand → Verlauf folgt ihm, der Strich liegt unter Wiederholen
+            setError(`Rückgängig: ${String(e)}`);
+          }
+        } else setError(undefined);
+        q.shape++;
         setVersion((v) => v + 1);
-      } catch (e) {
-        return setError(`Rückgängig nicht möglich: ${String(e)}`);
-      } finally {
-        busy.current = false;
-      }
-    }
-    setHist((h) => ({ ...h, at: to }));
-    clearSel();
-    setError(undefined);
+      } else setError(undefined);
+      setHist((x) => ({ ...x, at: to }));
+      clearSel();
+    };
+    // reine Objekt-Schritte sofort, auch während eine Seitenoperation läuft
+    if (!q.travel && d.hist.list[d.hist.at + dir]?.rev === top(d.hist).rev) return void step();
+    q.travel++;
+    void run(q, step).finally(() => q.travel--);
   }
 
   /**
@@ -762,7 +863,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   }
 
   useEffect(() => {
-    apis.set(view, { save, dropImage, state: () => ({ zoom, ...scrollPos.current, layer, mouse: tool, pen: penTool }) });
+    apis.set(view, { save, leave, dropImage, state: () => ({ zoom, ...scrollPos.current, layer, mouse: tool, pen: penTool }) });
   });
   useEffect(() => () => void apis.delete(view), [apis, view]);
   useEffect(() => onDirty(id, dirty), [onDirty, id, dirty]);
@@ -791,11 +892,10 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       const c = comboOf(e);
-      if (c === KEYS.save && e.target instanceof HTMLElement && e.target.closest("[data-field]")) {
+      // Strg+S wirkt auch in Eingabefeldern und Editoren (save übernimmt deren Inhalt zuerst)
+      if (c === KEYS.save) {
         e.preventDefault();
-        e.target.blur(); // übernimmt den Wert (blur → setField, synchron)
-        if (fieldN.current || busy.current) saveSoon.current = true;
-        else void save().catch(() => {});
+        void save().catch(() => {});
         return;
       }
       if (inField(e.target) || e.altKey || e.metaKey) return;
@@ -809,10 +909,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       const nudge = (dx: number, dy: number, n: number) => () =>
         edit((all) => all.map((it) => it.page === selection.page && selIds.includes(it.id) ? moveItem(it, dx * n, dy * n) : it));
       const act = keyMap([
-        [KEYS.save, () => void save().catch(() => {})],
         [KEYS.saveAs, () => setSaveDlg({ flat: false, encrypt: false, pw: "", pw2: "" })],
-        [KEYS.undo, () => void travel(hist.at - 1)],
-        [KEYS.redo, () => void travel(hist.at + 1)],
+        [KEYS.undo, () => void travel(-1)],
+        [KEYS.redo, () => void travel(1)],
         [KEYS.selectAll, () => {
           const page = Math.min(current, sizes.length - 1);
           setTool("lasso");
@@ -1008,6 +1107,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
 
   return (
     <div
+      ref={root}
       className={`min-w-0 flex-col border-t-2 ${marked ? "border-accent" : "border-transparent"} ${visible ? "flex" : "hidden"}`}
       style={style}
       onPointerMoveCapture={deviceEvent}
@@ -1028,8 +1128,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <IconBtn icon={Save} label={T.save} keys={KEYS.save} onClick={() => void save().catch(() => {})} disabled={!dirty} />
         <IconBtn icon={FileOutput} label={T.saveAs} keys={KEYS.saveAs} onClick={() => setSaveDlg({ flat: false, encrypt: false, pw: "", pw2: "" })} />
         {sep}
-        <IconBtn icon={Undo2} label={T.undo} keys={KEYS.undo} onClick={() => void travel(hist.at - 1)} disabled={hist.at === 0} />
-        <IconBtn icon={Redo2} label={T.redo} keys={KEYS.redo} onClick={() => void travel(hist.at + 1)} disabled={hist.at >= hist.list.length - 1} />
+        <IconBtn icon={Undo2} label={T.undo} keys={KEYS.undo} onClick={() => void travel(-1)} disabled={hist.at === 0} />
+        <IconBtn icon={Redo2} label={T.redo} keys={KEYS.redo} onClick={() => void travel(1)} disabled={hist.at >= hist.list.length - 1} />
         {sep}
         {/* Bei „Automatisch wechseln": Rahmen = Maus-Werkzeug, Punkt = Stift-Werkzeug; Doppelklick auf Form = Schloss */}
         {/* Rechtsklick auf ein Werkzeug mit Optionen: wählt es und öffnet die Optionen */}
@@ -1123,9 +1223,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <Menu icon={FilePlus} label={T.pageAdd}>
           {PAGE_KINDS.map(([k, icon, l]) => <MenuItem key={k} icon={icon} label={l} onClick={() => insertBlank(k === "blank" ? undefined : k)} />)}
           <MenuItem icon={FileCode} label={T.markdownPage}
-            onClick={() => setMdEdit({ page: Math.min(current + 1, sizes.length), source: `# ${T.title}\n\n`, insert: true })} />
+            onClick={() => setMdEdit(openMd(Math.min(current + 1, sizes.length), `# ${T.title}\n\n`, true))} />
         </Menu>
-        {md !== null && <IconBtn icon={FilePenLine} label={T.markdownEdit} onClick={() => setMdEdit({ page: current, source: md, insert: false, orig: md })} />}
+        {md !== null && <IconBtn icon={FilePenLine} label={T.markdownEdit} onClick={() => setMdEdit(openMd(current, md, false))} />}
         <IconBtn icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
         <IconBtn icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), "Bild", ["png", "jpg", "jpeg"])} />
         <IconBtn icon={RotateCw} label={T.rotate} keys={KEYS.rotate} onClick={rotate} />
@@ -1323,7 +1423,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               <IconBtn icon={RotateCw} label={T.rotate90} text role="menuitem" className={btn + " px-2"} onClick={() => rotatePages(tsel)} />
               {tsel.length === 1 && tmenu.md != null && (
                 <IconBtn icon={FilePenLine} label={T.markdownEdit} text role="menuitem" className={btn + " px-2"}
-                  onClick={() => tmenu.md != null && setMdEdit({ page: tmax, source: tmenu.md, insert: false, orig: tmenu.md })} />
+                  onClick={() => tmenu.md != null && setMdEdit(openMd(tmax, tmenu.md, false))} />
               )}
             </div>
           )}
@@ -1439,6 +1539,10 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                 onOrig={(edits, next, paras) => origOp(i, edits, next, [], paras)}
                 onText={(edit: TextEdit) => void pageOp({ op: "text", page: i, edit }, (its) => its)}
                 onField={(xref, value) => setField(i, xref, value)}
+                onLost={(t) => {
+                  rescue(t);
+                  setError(T.textLost);
+                }}
                 onNewField={(field: NewField) => void pageOp({ op: "newField", page: i, field }, (its) => its)}
                 hits={hits.length ? hits.flatMap((h, k) => h.page === i ? [{ rect: h.rect, active: k === find?.at }] : []) : NO_HITS}
                 linking={tool === "link" && !!linkFrom}
@@ -1469,6 +1573,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                 onRedact={async (r) => {
                   setTools(afterShape);
                   if (!r) return;
+                  const base = mark();
                   // unumkehrbar nach dem Speichern → immer nachfragen
                   if (await message(T.redactAsk, { title: "PDF Note", kind: "warning", buttons: { ok: T.redactOk, cancel: T.cancel } }) !== T.redactOk) return;
                   // PDF-Inhalt entfernt das Backend; eigene Objekte im Bereich würden sonst darüber stehen bleiben
@@ -1477,7 +1582,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                     if (it.page !== i) return true;
                     const b = box(it);
                     return b.x1 < x0 || b.x0 > x1 || b.y1 < y0 || b.y0 > y1;
-                  }));
+                  }), false, base);
                 }}
               />
             ))}

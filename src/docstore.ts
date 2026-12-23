@@ -31,5 +31,34 @@ export function useDoc<T>(id: number, init: () => T): [T, (f: (s: T) => T) => vo
   return [state, set];
 }
 
+/** Aktueller Stand außerhalb des Renderns (Warteschlange rechnet nie mit dem Closure-Stand); `undefined` = Tab zu */
+export const peekDoc = <T>(id: number) => docs.get(id)?.state as T | undefined;
+
+/**
+ * Eine Warteschlange je Dokument (beide Split-Ansichten): Seitenoperationen, Feldwerte, Undo/Redo und Speichern laufen
+ * nacheinander. `fails` zählt verworfene/gescheiterte Eingaben, `shape` Änderungen an Seitenzahl/-reihenfolge.
+ */
+export interface Queue { tail: Promise<unknown>; n: number; fails: number; shape: number; travel: number }
+export const newQueue = (): Queue => ({ tail: Promise.resolve(), n: 0, fails: 0, shape: 0, travel: 0 });
+export function run<T>(q: Queue, task: () => Promise<T>): Promise<T> {
+  q.n++;
+  const p = q.tail.then(task);
+  const done = () => void q.n--;
+  q.tail = p.then(done, done);
+  return p;
+}
+export const idle = async (q: Queue) => {
+  while (q.n) await q.tail;
+};
+
+/** Diese Operationen gelten auch nach anderen Änderungen noch, solange die Seiten dieselben sind */
+const BY_PAGE = new Set(["field", "rotate", "rotatePages", "ocr", "blank", "insertFile", "paste", "markdown"]);
+/** ändert Seitenzahl/-reihenfolge → Seitennummern wartender Operationen stimmen nicht mehr */
+export const reshapes = (op: { op: string; insert?: boolean }) =>
+  ["blank", "insertFile", "paste", "deletePages", "move"].includes(op.op) || (op.op === "markdown" && !!op.insert);
+/** Stand beim Auslösen (`base`) gegen Stand beim Ausführen: `true` = Indizes/Koordinaten passen nicht mehr */
+export const staleOp = (op: { op: string }, base: { rev: number; shape: number }, now: { rev: number; shape: number }) =>
+  now.shape !== base.shape || (!BY_PAGE.has(op.op) && now.rev !== base.rev);
+
 /** Tab geschlossen → Zustand vergessen (die id wird nicht wiederverwendet) */
 export const dropDoc = (id: number) => void docs.delete(id);
