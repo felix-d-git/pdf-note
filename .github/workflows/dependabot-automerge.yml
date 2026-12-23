@@ -21,7 +21,8 @@ jobs:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          pr=$(gh pr list --head "$BRANCH" --json number -q '.[0].number')
+          # nur PRs gegen second: Security-Updates zielen immer auf den Default-Branch master und bleiben offen (#83)
+          pr=$(gh pr list --head "$BRANCH" --base second --json number -q '.[0].number')
           [ -n "$pr" ] || exit 0
           if gh pr view "$pr" --json commits -q '.commits[].messageBody' | grep -q semver-major; then
             echo "Major-Update -> bleibt offen"; exit 0
