@@ -87,3 +87,17 @@ test("Esc schließt „Zuletzt geöffnet“", async () => {
   key(document.body, "Escape");
   expect(byLabel(T.recent).getAttribute("aria-pressed")).toBe("false");
 });
+
+test("Öffnen-Fehler: verständlich mit Dateiname, kein Zod-JSON; 0 Seiten → kein Tab, Backend geschlossen", async () => {
+  const toast = () => host.querySelector("[role=status]")?.textContent ?? "";
+  await openFile("C:\\x\\leer.pdf");
+  expect(toast()).toContain(T.openBroken("leer.pdf"));
+  expect(toast()).not.toContain("too_small");
+  expect(all("[role=tab]")).toEqual([]);
+  expect(h.calls.filter(([c]) => c === "close_pdf")).toHaveLength(1);
+  h.fail = { "C:\\a.pdf": "MuPDF error, code: 7, message: no objects found", "C:\\b.pdf": "Nicht da (os error 2)", "C:\\c.pdf": "x (os error 5)", "C:\\d.pdf": "komisch" };
+  for (const [p, want] of [["C:\\a.pdf", T.openBroken("a.pdf")], ["C:\\b.pdf", T.openNotFound("b.pdf")], ["C:\\c.pdf", T.openDenied("c.pdf")], ["C:\\d.pdf", T.openFailed("d.pdf", "komisch")]] as const) {
+    await openFile(p);
+    expect(toast()).toContain(want);
+  }
+});

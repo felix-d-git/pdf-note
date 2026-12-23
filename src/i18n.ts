@@ -63,6 +63,10 @@ const de = {
   ] as [string, string][],
   // Start und Tabs
   openDocs: "Offene Dokumente",
+  openBroken: (f: string) => `„${f}" ist beschädigt oder keine PDF.`,
+  openNotFound: (f: string) => `„${f}" wurde nicht gefunden.`,
+  openDenied: (f: string) => `Zugriff auf „${f}" verweigert.`,
+  openFailed: (f: string, why: string) => `„${f}" konnte nicht geöffnet werden: ${why}`,
 };
 export type Strings = typeof de;
 
@@ -130,6 +134,10 @@ const en: Strings = {
   ],
   // Start und Tabs
   openDocs: "Open documents",
+  openBroken: (f: string) => `"${f}" is damaged or not a PDF.`,
+  openNotFound: (f: string) => `"${f}" was not found.`,
+  openDenied: (f: string) => `Access to "${f}" was denied.`,
+  openFailed: (f: string, why: string) => `Could not open "${f}": ${why}`,
 };
 
 export const STRINGS = { de, en };

@@ -10,6 +10,7 @@ import { DocView, PageState, toSnap, type DocApi, type Snap } from "./DocView";
 import { CmdPalette, Help } from "./help";
 import { T } from "./i18n";
 import { comboOf, KEYS, keyMap } from "./keys";
+import { openError } from "./openError";
 import { firstFile, fromSession, loadSession, storeSession, toSession, type DocStart, type Session } from "./session";
 import { addRecent, applyTheme, captureBinding, describe, loadRecent, loadSettings, storeRecent, toggleFav, type Recent, LIMITS, storeSettings, type Settings } from "./settings";
 import { setLimits } from "./render";
@@ -156,7 +157,14 @@ export default function App() {
     let password: string | null = null;
     for (;;) {
       try {
-        return { id, snap: toSnap(PageState.parse(await invoke("open_pdf", { id, path: p, password }))) };
+        const raw = await invoke("open_pdf", { id, path: p, password });
+        try {
+          return { id, snap: toSnap(PageState.parse(raw)) };
+        } catch (e) {
+          // unbrauchbar (z. B. 0 Seiten): nicht im Backend offen lassen
+          void invoke("close_pdf", { id });
+          throw e;
+        }
       } catch (e) {
         if (String(e) !== "PASSWORT_NOETIG" && String(e) !== "PASSWORT_FALSCH") throw e;
         password = await askPassword(fileName(p), String(e) === "PASSWORT_FALSCH");
@@ -180,7 +188,7 @@ export default function App() {
       setRecent((x) => addRecent(x, p));
       setError(undefined);
     } catch (e) {
-      setError(`Öffnen fehlgeschlagen: ${String(e)}`);
+      setError(openError(fileName(p), e));
     } finally {
       opening.current = opening.current.filter((o) => o !== p);
     }
