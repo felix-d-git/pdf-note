@@ -93,10 +93,30 @@ pub fn page_sizes(doc: &PdfDocument) -> Result<Vec<[f32; 2]>, Error> {
         .collect()
 }
 
+/// Obergrenze der Renderfläche (≈150 MB RGB).
+const RENDER_MAX_PIXELS: f32 = 50e6;
+/// Obergrenze für eingefügte Bilder, geprüft am Kopf vor dem Dekodieren.
+const IMAGE_MAX_PIXELS: u64 = 128 << 20;
+
+fn load_image(bytes: &[u8]) -> Result<Image, String> {
+    let img = Image::from_bytes(bytes).map_err(|e| format!("Bild nicht lesbar: {e}"))?;
+    let (w, h) = (img.width() as u64, img.height() as u64);
+    if w == 0 || h == 0 {
+        return Err("leeres Bild".into());
+    }
+    if w.saturating_mul(h) > IMAGE_MAX_PIXELS {
+        return Err("Bild zu groß".into());
+    }
+    Ok(img)
+}
+
 /// Seite als PNG, inkl. fremder Annotationen (eigene sind beim Öffnen herausgenommen).
 pub fn render_png(doc: &PdfDocument, index: i32, scale: f32) -> Result<Vec<u8>, Error> {
-    let scale = scale.clamp(0.05, 8.0);
     let page = doc.load_page(index)?;
+    let b = page.bounds()?;
+    // riesige Seite: Maßstab senken statt Speicher zu sprengen
+    let fit = (RENDER_MAX_PIXELS / ((b.x1 - b.x0) * (b.y1 - b.y0))).sqrt() * 0.999;
+    let scale = scale.clamp(0.05, 8.0).min(fit);
     let pix = page.to_pixmap(&Matrix::new_scale(scale, scale), &Colorspace::device_rgb(), false, true)?;
     let mut out = Vec::new();
     pix.write_to(&mut out, ImageFormat::PNG)?;
@@ -491,7 +511,7 @@ pub fn image_b64(bytes: &[u8]) -> Result<String, String> {
     if bytes.len() / 3 * 4 > IMAGE_MAX {
         return Err("Bild zu groß".into());
     }
-    Image::from_bytes(bytes).map_err(|e| format!("Bild nicht lesbar: {e}"))?;
+    load_image(bytes)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
@@ -504,7 +524,7 @@ pub fn crop_b64(b64: &str, f: [f32; 4]) -> Result<String, String> {
     if l < 0.0 || t < 0.0 || r <= l || b <= t {
         return Err("Zuschnitt ungültig".into());
     }
-    let src = Image::from_bytes(&e.decode(b64).map_err(|e| e.to_string())?).and_then(|i| i.to_pixmap()).map_err(|e| e.to_string())?;
+    let src = load_image(&e.decode(b64).map_err(|e| e.to_string())?)?.to_pixmap().map_err(|e| e.to_string())?;
     let (w, h) = (src.width() as f32, src.height() as f32);
     let (x0, y0) = (((l * w).round() as usize).min(w as usize - 1), ((t * h).round() as usize).min(h as usize - 1));
     let (x1, y1) = (((r * w).round() as usize).clamp(x0 + 1, w as usize), ((b * h).round() as usize).clamp(y0 + 1, h as usize));
@@ -1024,11 +1044,8 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
                 }
                 insert_pdf_bytes(doc, &bytes, *at).map_err(err)
             } else {
-                let img = Image::from_bytes(&bytes).map_err(err)?;
+                let img = load_image(&bytes)?;
                 let (w, h) = (img.width() as f32, img.height() as f32);
-                if w < 1.0 || h < 1.0 {
-                    return Err("leeres Bild".into());
-                }
                 let s = IMAGE_LONG_SIDE / w.max(h);
                 let (pw, ph) = (w * s, h * s);
                 let mut page = doc.new_page_at(*at, Size::new(pw, ph)).map_err(err)?;
@@ -1604,5 +1621,23 @@ mod tests {
         assert!(b.catalog().unwrap().get_dict("AcroForm").unwrap().is_none());
         assert!(render_png(&a, 0, 1.0).unwrap() == render_png(&b, 0, 1.0).unwrap(), "Aussehen verändert");
         let _ = (std::fs::remove_file(open_path), std::fs::remove_file(flat_path));
+    }
+
+    #[test]
+    fn riesige_seiten_und_bilder_bleiben_begrenzt() {
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::new(5000.0, 5000.0)).unwrap();
+        doc.new_page(Size::new(100.0, 1_000_000.0)).unwrap();
+        for i in 0..2 {
+            let png = render_png(&doc, i, 2.0).unwrap();
+            let dim = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as u64;
+            assert!(dim(16) * dim(20) <= 51_000_000, "{}x{}", dim(16), dim(20));
+        }
+        // nur der PNG-Kopf: 20 000 × 20 000 Pixel
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(20_000u32.to_be_bytes());
+        png.extend(20_000u32.to_be_bytes());
+        png.extend(b"\x08\x02\0\0\0\0\0\0\0\0\0\0\0IDAT\0\0\0\0\0\0\0\0IEND\0\0\0\0");
+        assert_eq!(image_b64(&png).unwrap_err(), "Bild zu groß");
     }
 }
