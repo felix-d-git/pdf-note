@@ -45,6 +45,16 @@ describe("render plan", () => {
   });
 });
 
+describe("render plan, zwei Zooms", () => {
+  it("Split mit verschiedenem Zoom: nach dem Rendern bleibt nichts zu tun (#88)", () => {
+    const views = [view({ scale: 1 }), view({ scale: 2 })];
+    const done = new Map<string, Entry>();
+    for (const j of plan(views, done, L, true).jobs) done.set(j.key, entry({ scale: j.scale }));
+    expect(plan(views, done, L, true).jobs).toEqual([]);
+    expect(done.get(pageKey(1, 150))?.scale).toBe(2);
+  });
+});
+
 describe("render evict", () => {
   it("versteckter/geschlossener Tab: Ungewolltes sofort weg, sichtbarer Tab: LRU bis unter die Grenze", () => {
     const e = new Map([

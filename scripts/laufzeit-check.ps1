@@ -5,12 +5,23 @@
 # Bearbeiten/Speichern deckt npm run test:data ab (gleiche Rust-Pfade, ohne GUI).
 # DNS läuft über den Windows-DNS-Dienst und ist hier unsichtbar; eine echte Verbindung wäre es nicht.
 param(
-    [string]$Exe = "$env:LOCALAPPDATA\Temp\pdf-note-target\release\pdf-note.exe",
+    [string]$Exe,  # leer = <Cargo-Zielordner>\release\pdf-note.exe; sonst z. B. eine Testinstallation
     [string]$Pdf = (Get-ChildItem "$PSScriptRoot\..\testdata\pdfs\*.pdf" | Select-Object -First 1).FullName,
     [int]$Sekunden = 60  # WebView2-Hintergrunddienste melden sich erst nach ~20 s
 )
 $ErrorActionPreference = 'Stop'
+if (-not $Exe) {
+    # cargo kennt CARGO_TARGET_DIR und .cargo/config.toml selbst; config.toml gilt nur vom Arbeitsverzeichnis aus
+    Push-Location "$PSScriptRoot\.."
+    try {
+        $meta = cargo metadata --format-version 1 --no-deps --manifest-path src-tauri\Cargo.toml
+        if ($LASTEXITCODE) { throw 'cargo metadata fehlgeschlagen (oder -Exe angeben)' }
+    } finally { Pop-Location }
+    $Exe = [IO.Path]::GetFullPath([IO.Path]::Combine(($meta | ConvertFrom-Json).target_directory, 'release\pdf-note.exe'))
+}
 if (-not (Test-Path $Exe)) { throw "exe fehlt: $Exe (npm run tauri build)" }
+$Exe = (Resolve-Path $Exe).Path  # .NET (ReadAllBytes) löst relative Pfade anders auf als PowerShell
+Write-Host "exe: $Exe ($((Get-Item $Exe).LastWriteTime))"
 if (-not $Pdf) { throw 'keine Test-PDF (testdata/pdfs/ oder -Pdf)' }
 
 $dir = Join-Path $env:TEMP ("pdf-note-check-" + [guid]::NewGuid().ToString('N').Substring(0, 8))

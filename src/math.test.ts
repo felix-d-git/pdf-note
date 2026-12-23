@@ -29,5 +29,5 @@ describe("math", () => {
     // Grundlinie: Teile unterhalb (Index) bei der Summe
     expect(disp[1]?.d).toBeGreaterThan(0);
     expect(await formulas("ohne")).toEqual([]);
-  });
+  }, 30_000); // MathJax-Start dauert unter paralleler Last > 5 s
 });

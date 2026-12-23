@@ -3,6 +3,7 @@
 // Rust-Crates (cargo-about), gebündelte npm-Pakete (Vite build.license), Schriften (OFL), Tailwind (CSS), MuPDF mit
 // thirdparty-Lizenzen aus mupdf-sys, Lizenz von PDF Note samt §7-Erlaubnis, SOURCE.md. Texte ohne Quelle im Build (STATIC)
 // liegen eingecheckt im selben Ordner.
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,6 +27,32 @@ const run = (cmd, args) => {
   }
 };
 
+// Positivliste wie about.toml für Rust: Dependabot merged automatisch, eine neue Lizenz soll den Build stoppen (#21, G4)
+const NPM_OK = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD"]);
+/** Beanstandungen in Vites Lizenzliste; ohne Lizenzfeld lässt Vite die Klammer weg (#81) */
+const npmProblems = (md) => {
+  const heads = [...md.matchAll(/^## (\S+) - (\d+\.\d+\.\d+\S*)(?: \((.+)\))?$/gm)];
+  if (!heads.length) return ["keine Paketüberschrift in Vites Lizenzliste gefunden – Format geändert?"];
+  return heads.flatMap(([, name, , expr]) => {
+    if (!expr) return [`npm-Paket ${name}: keine Lizenzangabe (package.json des Pakets prüfen, ggf. ersetzen)`];
+    const bad = expr.split(/\s+(?:OR|AND)\s+|[()]/).filter((l) => l && !NPM_OK.has(l));
+    return bad.length ? [`npm-Paket ${name}: Lizenz ${bad.join(", ")} nicht freigegeben (NPM_OK in scripts/licenses.mjs)`] : [];
+  });
+};
+/** An diesen Versionen hängen eingecheckte Lizenztexte und feste Angaben in SOURCE.md/THIRD-PARTY-NOTICES.md (#81) */
+const PINNED = { "mupdf-sys": "0.8.0", "webview2-com-sys": "0.39.1" };
+const pinProblems = (packages) => Object.entries(PINNED).flatMap(([name, want]) => {
+  const got = packages.filter((p) => p.name === name).map((p) => p.version).join(", ");
+  return got === want ? [] : [`${name} ${got || "fehlt"} statt ${want}: eingecheckte Texte in ${OUT}/ am neuen Upstream-Stand prüfen, ` +
+    "Versionen in SOURCE.md, THIRD-PARTY-NOTICES.md und LIESMICH.txt nachziehen, bei mupdf-sys den Workflow MuPDF-Linkmap laufen lassen, " +
+    "dann PINNED in scripts/licenses.mjs anheben"];
+});
+// Selbsttest bei jedem Lauf: die Schranken müssen anschlagen
+assert.equal(npmProblems("## a - 1.0.0 (MIT OR Apache-2.0)\n").length, 0);
+assert.equal(npmProblems("## a - 1.0.0\n\n## b - 2.0.0 (GPL-3.0)\n").length, 2);
+assert.equal(pinProblems(Object.entries(PINNED).map(([name, version]) => ({ name, version }))).length, 0);
+assert.equal(pinProblems([{ name: "mupdf-sys", version: "0.8.1" }]).length, 2);
+
 for (const f of readdirSync(OUT)) if (!STATIC.test(f)) rmSync(join(OUT, f));
 
 // Rust: alle Crates der Windows-Binary; about.toml lässt nur geprüfte Lizenzen zu
@@ -41,12 +68,7 @@ run("cargo", ["about", "generate", "--locked", "--manifest-path", "src-tauri/Car
 const npm = "dist/.vite/license.md";
 if (!existsSync(npm)) fail(`${npm} fehlt – erst vite build (build.license in vite.config.ts)`);
 copyFileSync(npm, join(OUT, "npm-bundle.md"));
-// Positivliste wie about.toml für Rust: Dependabot merged automatisch, eine neue Lizenz soll den Build stoppen (#21, G4)
-const NPM_OK = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD"]);
-for (const [, name, expr] of readFileSync(npm, "utf8").matchAll(/^## (.+) - \S+ \((.+)\)$/gm)) {
-  const bad = expr.split(/\s+(?:OR|AND)\s+|[()]/).filter((l) => l && !NPM_OK.has(l));
-  if (bad.length) fail(`npm-Paket ${name}: Lizenz ${bad.join(", ")} nicht freigegeben (NPM_OK in scripts/licenses.mjs)`);
-}
+for (const problem of npmProblems(readFileSync(npm, "utf8"))) fail(problem);
 
 // Schriften: Vites Lizenzliste erfasst nur JS, die Fontsource-Pakete kommen über CSS
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
@@ -58,8 +80,8 @@ copyFileSync(join("node_modules", "tailwindcss", "LICENSE"), join(OUT, "tailwind
 // MuPDF: COPYING + thirdparty/*/{COPYING,LICENSE*,NOTICE*} aus dem mupdf-sys-Quellpaket
 const meta = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
   "--filter-platform", "x86_64-pc-windows-msvc"]));
+for (const problem of pinProblems(meta.packages)) fail(problem);
 const sys = meta.packages.find((p) => p.name === "mupdf-sys");
-if (!sys) fail("mupdf-sys nicht in cargo metadata");
 const mupdf = join(dirname(sys.manifest_path), "mupdf");
 copyFileSync(join(mupdf, "COPYING"), join(OUT, "mupdf-COPYING.txt"));
 for (const lib of readdirSync(join(mupdf, "thirdparty"))) {
