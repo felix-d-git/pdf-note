@@ -1,5 +1,5 @@
 import { Check, X, type LucideIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentType, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentType, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { T, tip } from "./i18n";
 
 export const BTN = "inline-flex items-center gap-1.5 rounded-xs p-1.5 text-sm text-ink-2 hover:bg-raised hover:text-ink disabled:opacity-40";
@@ -62,6 +62,27 @@ export function useEscape(open: boolean, close: () => void) {
       if (!escStack.length) removeEventListener("keydown", onEscape, true);
     };
   }, [open]);
+}
+
+/** Zahlenfeld: frei tippen; bei Enter, Fokusverlust und Schließen auf [min, max] begrenzt übernehmen, Esc = alter Wert. */
+export function NumField({ value, min, max, onCommit, ...p }: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "min" | "max"> & { value: number; min: number; max: number; onCommit: (n: number) => void }) {
+  const [draft, setDraft] = useState<string>();
+  const commit = () => {
+    if (draft === undefined) return;
+    setDraft(undefined);
+    const n = Number(draft);
+    if (draft.trim() && Number.isFinite(n)) onCommit(Math.min(max, Math.max(min, Math.round(n))));
+  };
+  // Klick daneben nimmt dem Feld den Fokus nicht (useOutside), erst das Abbauen übernimmt dann
+  const cb = useRef(commit);
+  useEffect(() => void (cb.current = commit));
+  useEffect(() => () => cb.current(), []);
+  // nur mit offener Eingabe: liegt dann über dem Popover, das erst beim nächsten Esc schließt
+  useEscape(draft !== undefined, () => setDraft(undefined));
+  return (
+    <input {...p} type="number" min={min} max={max} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()} />
+  );
 }
 
 /** Popover im Fenster halten: seitlich hineinschieben; ist es höher als der Platz darunter, begrenzen und scrollen. */

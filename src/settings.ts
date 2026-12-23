@@ -11,6 +11,13 @@ export type Tool = (typeof TOOLS)[number];
 const Binding = z.object({ pointerType: z.string(), buttons: z.number().int().positive() });
 export type Binding = z.infer<typeof Binding>;
 
+/** Bereich und Schrittweite der Zahlenfelder in den Einstellungen */
+export const LIMITS = {
+  preload: { min: 0, max: 200, step: 1 },
+  preloadHidden: { min: 0, max: 50, step: 1 },
+  memMb: { min: 128, max: 8192, step: 128 },
+};
+
 export const Settings = z.object({
   lasso: Binding,
   eraser: Binding,
@@ -23,9 +30,9 @@ export const Settings = z.object({
   /** Seitenleiste offen (ohne Split View; im Split startet sie eingeklappt) */
   side: z.boolean().default(true),
   /** Vorladen: sichtbarer Tab ± Seiten, versteckter Tab ± Seiten, Speichergrenze der Seitenbilder in MB */
-  preload: z.number().int().min(0).max(200).default(25),
-  preloadHidden: z.number().int().min(0).max(50).default(5),
-  memMb: z.number().int().min(128).max(8192).default(1024),
+  preload: z.number().int().min(LIMITS.preload.min).max(LIMITS.preload.max).default(25),
+  preloadHidden: z.number().int().min(LIMITS.preloadHidden.min).max(LIMITS.preloadHidden.max).default(5),
+  memMb: z.number().int().min(LIMITS.memMb.min).max(LIMITS.memMb.max).default(1024),
 });
 export type Settings = z.infer<typeof Settings>;
 

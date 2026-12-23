@@ -11,13 +11,13 @@ import { CmdPalette, Help } from "./help";
 import { T } from "./i18n";
 import { comboOf, KEYS, keyMap } from "./keys";
 import { firstFile, fromSession, loadSession, storeSession, toSession, type DocStart, type Session } from "./session";
-import { addRecent, applyTheme, captureBinding, describe, loadRecent, loadSettings, storeRecent, toggleFav, type Recent, Settings as SettingsSchema, storeSettings, type Settings } from "./settings";
+import { addRecent, applyTheme, captureBinding, describe, loadRecent, loadSettings, storeRecent, toggleFav, type Recent, LIMITS, storeSettings, type Settings } from "./settings";
 import { setLimits } from "./render";
 import {
   activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
 } from "./tabs";
 import { Tour, tourSeen } from "./tour";
-import { BTN as btn, Dialog, FIELD, IconBtn, on, pwProblem, Toast, useOutside } from "./ui";
+import { BTN as btn, Dialog, FIELD, IconBtn, NumField, on, pwProblem, Toast, useOutside } from "./ui";
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** Sitzung einmal je Programmstart wiederherstellen (StrictMode führt Effekte doppelt aus); Öffnen wartet darauf */
@@ -530,11 +530,7 @@ export default function App() {
             {(["preload", "preloadHidden", "memMb"] as const).map((k) => (
               <label key={k} className="flex items-center justify-between gap-2">
                 {T[k]}
-                <input type="number" min={k === "memMb" ? 128 : 0} step={k === "memMb" ? 128 : 1} value={settings[k]} className={FIELD + " w-20 font-mono text-xs"}
-                  onChange={(e) => {
-                    const r = SettingsSchema.shape[k].safeParse(Number(e.target.value));
-                    if (r.success) updateSettings({ ...settings, [k]: r.data });
-                  }} />
+                <NumField {...LIMITS[k]} value={settings[k]} className={FIELD + " w-20 font-mono text-xs"} onCommit={(n) => updateSettings({ ...settings, [k]: n })} />
               </label>
             ))}
           </div>
