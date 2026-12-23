@@ -69,7 +69,8 @@ fn lines(page: &PdfPage) -> Result<Vec<Line>, Error> {
     let b = page.bounds()?;
     let (ox, oy) = (b.x0, b.y0);
     let mut out = Vec::new();
-    for block in page.to_text_page(TextPageFlags::CLIP)?.blocks() {
+    // nur Seiteninhalt: Text aus Anmerkungen/Feldern ist kein bearbeitbarer Absatz
+    for block in page.to_display_list(false)?.to_text_page(TextPageFlags::CLIP)?.blocks() {
         for l in block.lines() {
             let chars: Vec<_> = l.chars().collect();
             let (Some(first), Some(last)) = (chars.first(), chars.last()) else { continue };
@@ -574,6 +575,32 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
+/// Entfernt Text in `bands` nur aus dem Seiteninhalt: MuPDF löschte sonst auch berührte Links und Anmerkungen
+/// (und wendete fremde Redact-Vormerkungen an) → `Annots` solange abhängen.
+fn redact_content(doc: &PdfDocument, index: i32, bands: &[Rect]) -> Result<(), Error> {
+    let mut obj = doc.find_page(index)?;
+    let annots = obj.get_dict("Annots")?;
+    obj.dict_delete("Annots")?;
+    let res = (|| {
+        let mut page = doc.load_pdf_page(index)?;
+        for r in bands {
+            page.add_redact_annotation(*r)?;
+        }
+        let opts = PdfRedactOptions {
+            black_boxes: false,
+            image_method: PdfRedactImageMethod::None,
+            line_art: PdfRedactLineArtMethod::None,
+            text: PdfRedactTextMethod::Remove,
+        };
+        page.redact_with_options(opts).map(|_| ())
+    })();
+    match annots {
+        Some(a) => obj.dict_put("Annots", a)?,
+        None => obj.dict_delete("Annots")?,
+    }
+    res
+}
+
 /// Absatz ändern; Rückgabe = Hinweis (Überlauf, fehlende Zeichen, Ersatzschrift) oder `None`.
 pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<String>, String> {
     let err = |e: Error| e.to_string();
@@ -593,21 +620,12 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
     let others: Vec<[f32; 4]> = all.iter().filter(|l| !p.lines.iter().any(|m| m.bbox == l.bbox && m.text == l.text)).map(|l| l.bbox).collect();
 
     // alten Text entfernen: schmales Band je Zeile (Grundlinie bis Mittellänge) trifft nur Glyphen dieser Zeile
-    let mut page = page;
     let base = base_matrix(&page).map_err(err)?;
     let inv = base.invert().ok_or("Seite nicht abbildbar")?;
     let b = page.bounds().map_err(err)?;
-    for l in &p.lines {
-        let r = Rect::new(l.bbox[0] + b.x0, l.base - 0.5 * l.size + b.y0, l.bbox[2] + b.x0, l.base + 0.05 * l.size + b.y0);
-        page.add_redact_annotation(r).map_err(err)?;
-    }
-    let opts = PdfRedactOptions {
-        black_boxes: false,
-        image_method: PdfRedactImageMethod::None,
-        line_art: PdfRedactLineArtMethod::None,
-        text: PdfRedactTextMethod::Remove,
-    };
-    page.redact_with_options(opts).map_err(err)?;
+    let bands: Vec<Rect> = p.lines.iter().map(|l| Rect::new(l.bbox[0] + b.x0, l.base - 0.5 * l.size + b.y0, l.bbox[2] + b.x0, l.base + 0.05 * l.size + b.y0)).collect();
+    drop(page); // sonst liefert MuPDF beim Neuladen dieselbe Seite samt Anmerkungsliste
+    redact_content(doc, index, &bands).map_err(err)?;
     let text = e.text.trim_end();
     if text.trim().is_empty() {
         return Ok(None);
@@ -826,6 +844,31 @@ mod tests {
         // allein verschoben überdeckt Absatz 0 den stehenden Absatz 1 wirklich
         let mut d = doc_with(PAGE);
         assert!(move_paras(&mut d, 0, &[0], 0.0, 50.0, false).unwrap().is_some_and(|w| w.contains("läuft über")));
+    }
+
+    #[test]
+    fn links_und_anmerkungen_im_absatz_bleiben() {
+        use mupdf::pdf::PdfAnnotationType as T;
+        let mut d = doc_with(PAGE);
+        crate::nav::link(&mut d, 0, [20.0, 10.0, 120.0, 30.0], 0, 0.0, 0.0).unwrap();
+        let links = crate::nav::links(&d, 0).unwrap().len();
+        let mut page = d.load_pdf_page(0).unwrap();
+        let mut a = page.create_annotation(T::FreeText).unwrap();
+        a.set_rect(Rect::new(20.0, 10.0, 150.0, 40.0)).unwrap();
+        a.set_contents("Randnotiz").unwrap();
+        page.update().unwrap();
+        drop((a, page));
+        assert_eq!(paragraphs(&d, 0).unwrap().len(), 2, "Anmerkungstext ist kein Absatz");
+        edit(&mut d, 0, &edit_of(0, "Neuer Text.")).unwrap();
+        assert_eq!(crate::nav::links(&d, 0).unwrap().len(), links);
+        assert!(crate::pdf::annotations(&d, 0).unwrap().iter().any(|a| a.0 == T::FreeText));
+        assert!(paragraphs(&d, 0).unwrap().iter().all(|p| !p.text.starts_with("Erste")));
+        // Löschen (früher Rückkehr-Pfad) ebenso
+        edit(&mut d, 0, &edit_of(1, "")).unwrap();
+        // gespeichert und neu gelesen
+        let d = PdfDocument::from_bytes(&crate::pdf::to_bytes(&d).unwrap()).unwrap();
+        assert_eq!(crate::nav::links(&d, 0).unwrap().len(), links);
+        assert!(crate::pdf::annotations(&d, 0).unwrap().iter().any(|a| a.0 == T::FreeText));
     }
 
     #[test]
