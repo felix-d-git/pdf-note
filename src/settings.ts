@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { STRINGS, T } from "./i18n";
 import { DEFAULT_PENS, TEXT_SIZE, type Pen, type Preset } from "./ink";
 import { samePath } from "./tabs";
 
@@ -218,5 +219,23 @@ export const afterShape = (s: Tools): Tools => s.locked ? s : {
 export const captureBinding = (e: { pointerType: string; buttons: number }): Binding | null =>
   e.buttons & ~1 ? { pointerType: e.pointerType, buttons: e.buttons & ~1 } : null;
 
-export const describe = (b: Binding) =>
-  `${b.pointerType === "pen" ? "Stift" : b.pointerType === "mouse" ? "Maus" : b.pointerType}, Taste ${b.buttons}`;
+/** Klartextnamen der Tastenbits (`PointerEvent.buttons`) je Gerät: [deutsch, englisch] */
+const BUTTONS: Record<string, { name: [string, string]; bits: Record<number, [string, string]> }> = {
+  pen: {
+    name: ["Stift", "Pen"],
+    bits: { 2: ["Seitentaste", "side button"], 4: ["zweite Seitentaste", "second side button"], 32: ["Radiererende", "eraser end"] },
+  },
+  mouse: {
+    name: ["Maus", "Mouse"],
+    bits: { 2: ["rechte Taste", "right button"], 4: ["mittlere Taste", "middle button"], 8: ["Zurück-Taste", "back button"], 16: ["Vorwärts-Taste", "forward button"] },
+  },
+};
+
+export function describe(b: Binding, de = T === STRINGS.de) {
+  const i = de ? 0 : 1;
+  const dev = BUTTONS[b.pointerType];
+  const keys: string[] = [];
+  for (let bit = 1; bit <= b.buttons; bit *= 2)
+    if (b.buttons & bit) keys.push(dev?.bits[bit]?.[i] ?? `${de ? "Taste" : "button"} ${bit}`);
+  return `${dev?.name[i] ?? b.pointerType}, ${keys.join(" + ")}`;
+}

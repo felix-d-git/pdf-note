@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import { DEFAULT_PENS, type Pen } from "./ink";
 import {
   afterShape, applyTheme, captureBinding, DEFAULT_PALETTES, deviceTools, DEFAULT_SETTINGS as S, initTools, loadPalettes, loadSettings, movePen, nthPen, pickTool,
-  storePalettes, storeSettings, toolFor, pickColor, addRecent, toggleFav, loadRecent,
+  storePalettes, storeSettings, toolFor, pickColor, addRecent, toggleFav, loadRecent, describe as describeKey,
 } from "./settings";
 
 test("Gerät bestimmt das Werkzeug", () => {
@@ -148,4 +148,10 @@ test("Zuletzt geöffnet: neueste zuerst, ohne Doppelte (Groß-/Schrägstrich ega
   expect(r.fav).toEqual(["C:/d/1.pdf"]);
   expect(toggleFav(r, "c:\\d\\1.pdf").fav).toEqual([]);
   expect(loadRecent()).toEqual({ recent: [], fav: [] });
+});
+
+test("Stifttasten im Klartext, DE und EN (#99)", () => {
+  expect([describeKey(S.lasso, true), describeKey(S.eraser, true)]).toEqual(["Stift, Seitentaste", "Stift, Radiererende"]);
+  expect(describeKey({ pointerType: "mouse", buttons: 2 }, false)).toBe("Mouse, right button");
+  expect(describeKey({ pointerType: "pen", buttons: 66 }, false)).toBe("Pen, side button + button 64");
 });
