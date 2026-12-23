@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+// Datenverlust-Regressionen (#64, #84, #87, #89): Speichern, Undo und Auswahl bei laufender Operation bzw. Sperre.
+import { act, type ComponentProps } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { DocView, type DocApi, type Snap } from "./DocView";
+import { dropDoc } from "./docstore";
+import { T } from "./i18n";
+import type { Item } from "./ink";
+import type { PageView } from "./PageView";
+import { DEFAULT_SETTINGS } from "./settings";
+
+type Call = { cmd: string; args: Record<string, unknown>; done: (v: unknown) => void };
+const calls = vi.hoisted(() => [] as Call[]);
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args: Record<string, unknown>) => new Promise((done) => calls.push({ cmd, args, done })),
+}));
+const page = vi.hoisted(() => ({} as { p: ComponentProps<typeof PageView> }));
+vi.mock("./PageView", async (orig) => ({
+  ...(await orig<typeof import("./PageView")>()),
+  PageView: (p: ComponentProps<typeof PageView>) => ((page.p = p), null),
+  Thumb: () => null,
+}));
+
+const stroke = (id: number): Item => ({ id, page: 0, kind: "ink", color: [0, 0, 0], size: 2, points: [[1, 1, 0.5], [9, 9, 0.5]], text: "", opacity: 1, simulated: false });
+const state = (rev: number) => ({ sizes: [[600, 800]], rev, inserted: 0, items: [] });
+const tick = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+const sent = (cmd: string) => calls.filter((c) => c.cmd === cmd);
+const answer = async (cmd: string, v: unknown) => {
+  const c = sent(cmd).at(-1);
+  act(() => c?.done(v));
+  await tick();
+};
+const key = (k: string, ctrlKey = false) => act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: k, ctrlKey, bubbles: true })));
+
+let root: Root;
+let host: HTMLDivElement;
+const apis = new Map<string, DocApi>();
+const mount = (items: Item[] = []) => {
+  const init: Snap = { items, rev: 0, sizes: [[600, 800]] };
+  root = createRoot(host);
+  act(() => root.render(<DocView id={1} view="1" path="a.pdf" init={init} visible active marked={false} settings={DEFAULT_SETTINGS} style={{}}
+    apis={apis} sideOpen={false} onSide={() => {}} onDirty={() => {}} onFocus={() => {}} />));
+};
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  Element.prototype.scrollTo = () => {};
+  localStorage.clear();
+  calls.length = 0;
+  host = document.createElement("div");
+  document.body.append(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  dropDoc(1);
+  vi.unstubAllGlobals();
+});
+
+test("#84 Speichern wartet auf die laufende Seitenoperation und schreibt den aktuellen Stand", async () => {
+  mount();
+  act(() => void page.p.onSpace(10, 20));
+  let saved = false;
+  const p = apis.get("1")?.save().then(() => (saved = true));
+  await tick();
+  act(() => page.p.onAdd(stroke(5)));
+  expect(sent("save_pdf")).toHaveLength(0);
+  expect(saved).toBe(false);
+  await answer("page_op", state(1));
+  expect(sent("save_pdf")[0]?.args.items).toHaveLength(1);
+  expect(saved).toBe(false);
+  await answer("save_pdf", null);
+  await p;
+  expect(saved).toBe(true);
+});
+
+test("#87 zweite Seitenoperation wartet; mit veralteten Koordinaten gibt es eine Meldung statt eines Aufrufs", async () => {
+  mount();
+  act(() => page.p.onSpace(10, 20));
+  act(() => page.p.onSpace(30, 20));
+  await tick();
+  expect(sent("page_op")).toHaveLength(1);
+  await answer("page_op", state(1));
+  expect(sent("page_op")).toHaveLength(1);
+  expect(host.textContent).toContain(T.opStale);
+});
+
+test("#64 Strich während Rückgängig: Strich bleibt, Backend geht zurück auf seinen Stand", async () => {
+  mount();
+  act(() => page.p.onSpace(10, 20));
+  await tick();
+  await answer("page_op", state(1));
+  key("z", true);
+  await tick();
+  expect(sent("goto_rev")[0]?.args.rev).toBe(0);
+  act(() => page.p.onAdd(stroke(5)));
+  await answer("goto_rev", null);
+  expect(sent("goto_rev")[1]?.args.rev).toBe(1);
+  await answer("goto_rev", null);
+  expect(page.p.items.map((i) => i.id)).toEqual([5]);
+});
+
+test("#89 gesperrte Ebene: Entf lässt ausgewählte Objekte stehen", () => {
+  localStorage.setItem("pdfnote.locks", JSON.stringify({ "a.pdf": [3] }));
+  mount([stroke(5)]);
+  act(() => page.p.onSelect(0, [5]));
+  expect(page.p.selected).toEqual([]);
+  key("Delete");
+  expect(page.p.items).toHaveLength(1);
+});
+
+test("#86 geänderter Markdown-Editor zählt beim Schließen als ungespeichert", async () => {
+  mount();
+  expect(await apis.get("1")?.leave()).toBe(false);
+  act(() => host.querySelector<HTMLButtonElement>(`button[aria-label^="${T.markdownPage}"]`)?.click());
+  const ta = host.querySelector("textarea") as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(ta, "# neu");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(await apis.get("1")?.leave()).toBe(true);
+});

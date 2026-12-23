@@ -59,6 +59,12 @@ export default function App() {
   if (splitSide.split !== state.split) setSplitSide({ split: state.split, open: false });
   const nextId = useRef(1);
   const opening = useRef<string[]>([]);
+  /** Sitzung erst speichern, wenn sie vollständig wiederhergestellt ist */
+  const sessionReady = useRef(false);
+  /** geschlossene Dokumente: die Wiederherstellung setzt sie nicht wieder ein */
+  const closed = useRef(new Set<number>());
+  /** Schließen-Rückfrage läuft (sie wartet auf Operationen → kein zweites Schließen daneben) */
+  const leaving = useRef(false);
   /** je Ansicht: `${id}`, zweite Ansicht derselben PDF `${id}b` */
   const [apis] = useState(() => new Map<string, DocApi>());
   const split = useRef<HTMLDivElement>(null);
@@ -78,14 +84,28 @@ export default function App() {
 
   const onDirty = useCallback((id: number, dirty: boolean) => setState((s) => setDirty(s, id, dirty)), []);
 
+  /** Tab sichtbar machen, damit Rückfrage und Fehlermeldung zu sehen sind */
+  const reveal = (id: number) => setState((s) => (s.panes[0] === id || (s.split && s.panes[1] === id) ? s : show(s, id)));
+
   /** true = weitermachen (gespeichert oder verworfen), false = abbrechen */
   async function confirmLeave(t: Tab) {
-    if (!t.dirty) return true;
+    // beide Ansichten derselben PDF: jede kann ein offenes Feld oder einen Markdown-Editor haben
+    const views = [String(t.id), `${t.id}b`].flatMap((k) => apis.get(k) ?? []);
+    const left: (boolean | null)[] = [];
+    for (const v of views) left.push(await v.leave());
+    if (!left.includes(true) && !left.includes(null)) return true;
+    reveal(t.id);
+    if (left.includes(null)) return false;
     const r = await message(T.unsaved(fileName(t.path)), {
       title: "PDF Note", kind: "warning", buttons: { yes: T.save, no: T.discard, cancel: T.cancel },
     });
-    if (r === T.save) return (apis.get(String(t.id))?.save() ?? Promise.resolve()).then(() => true, () => false);
-    return r === T.discard;
+    if (r !== T.save) return r === T.discard;
+    try {
+      for (const v of views) await v.save();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Bilder aus dem Explorer: auf die Seite unter (x, y) (auch im geteilten Fenster), sonst mittig ins aktive Dokument. */
@@ -102,7 +122,11 @@ export default function App() {
   }
 
   async function close(t: Tab) {
-    if (!(await confirmLeave(t))) return;
+    if (leaving.current) return;
+    leaving.current = true;
+    const ok = await confirmLeave(t).finally(() => void (leaving.current = false));
+    if (!ok) return;
+    closed.current.add(t.id);
     setState((s) => closeTab(s, t.id));
     dropDoc(t.id);
     setInits((m) => {
@@ -166,12 +190,16 @@ export default function App() {
    */
   async function restore() {
     const s = loadSession();
-    if (!s) return;
+    if (!s) return void (sessionReady.current = true);
     const gone: string[] = [];
     const got: ({ id: number; snap: Snap } | undefined)[] = [];
     const apply = (ss: Session) => {
-      const next = fromSession(ss, s.files.map((_, i) => got[i]?.id));
-      setInits((m) => new Map([...m, ...got.flatMap((g) => (g ? [[g.id, g.snap] as const] : []))]));
+      const kept = s.files.map((_, i) => {
+        const g = got[i];
+        return g && !closed.current.has(g.id) ? g : undefined;
+      });
+      const next = fromSession(ss, kept.map((g) => g?.id));
+      setInits((m) => new Map([...m, ...kept.flatMap((g) => (g ? [[g.id, g.snap] as const] : []))]));
       setStarts(new Map(got.flatMap((g, i) => (g && s.files[i] ? [[g.id, s.files[i]] as const] : []))));
       // schon sichtbarer Tab kann inzwischen bearbeitet sein → dirty behalten
       setState((st) => ({ ...next, tabs: next.tabs.map((t) => st.tabs.find((o) => o.id === t.id) ?? t) }));
@@ -190,10 +218,13 @@ export default function App() {
     setRatio(s.ratio);
     setSplitSide({ split: s.split, open: s.side });
     setMissing(gone);
+    sessionReady.current = true;
   }
 
   /** Sitzung beim Beenden: Tabs + Ansicht je Dokument, Fenster (maximiert/minimiert → Größe davor) */
   async function saveSession() {
+    // Schließen während des Ladens: alte Sitzung behalten
+    if (!sessionReady.current) return;
     const w = getCurrentWindow();
     let win = loadSession()?.win;
     try {
@@ -275,10 +306,16 @@ export default function App() {
         void live.current.dropImages(e.payload.paths.filter((p) => ["png", "jpg", "jpeg"].includes(ext(p))), x / devicePixelRatio, y / devicePixelRatio);
       }),
       getCurrentWindow().onCloseRequested(async (e) => {
-        for (const t of live.current.tabs) {
-          if (!(await live.current.confirmLeave(t))) return e.preventDefault();
+        if (leaving.current) return e.preventDefault();
+        leaving.current = true;
+        try {
+          for (const t of live.current.tabs) {
+            if (!(await live.current.confirmLeave(t))) return e.preventDefault();
+          }
+          await live.current.saveSession();
+        } finally {
+          leaving.current = false;
         }
-        await live.current.saveSession();
       }),
     ];
     return () => un.forEach((u) => void u.then((f) => f()));

@@ -10,6 +10,7 @@ import { BetweenHorizontalStart, Check, CircleAlert, CircleHelp, ListTodo, Clipb
 import { ColorButton } from "./ColorPicker";
 import { CropBox, HANDLE_CURSOR, HANDLES } from "./Crop";
 import { T } from "./i18n";
+import { comboOf, KEYS } from "./keys";
 import { IconBtn, useOutside } from "./ui";
 import { targetLayer } from "./layers";
 import { toolFor, type Settings, type Tool } from "./settings";
@@ -210,6 +211,8 @@ export interface PageProps {
   onOrig: (edits: OrigEdit[], next: Item[], paras?: ParaMove) => void;
   onText: (edit: TextEdit) => void;
   onField: (xref: number, value: string) => void;
+  /** Absatz-Editor wurde durch Seitenänderung geschlossen: getippter Text (Index gilt nicht mehr) */
+  onLost?: (text: string) => void;
   onNewField: (f: NewField) => void;
   hits: Hit[];
   /** Link-Werkzeug wartet auf das Ziel */
@@ -333,6 +336,12 @@ export function PageView(p: PageProps) {
     setPeditKey(`${version}/${p.layer}`);
     setPedit(undefined);
   }
+  const draft = useRef<string>(undefined);
+  useEffect(() => {
+    const t = draft.current;
+    draft.current = undefined;
+    if (t !== undefined) p.onLost?.(t);
+  }, [version, p.layer]); // eslint-disable-line react-hooks/exhaustive-deps -- nur beim Schließen durch Stand/Ebene
   useEffect(() => {
     if (!textOn) return;
     let live = true;
@@ -1041,6 +1050,7 @@ export function PageView(p: PageProps) {
     const pe = pedit;
     const para = pe && plist[pe.i];
     setPedit(undefined);
+    draft.current = undefined;
     if (!pe || !para) return;
     const edit = paraEdit(f, pe, para);
     if (edit) p.onText(edit);
@@ -1477,7 +1487,7 @@ export function PageView(p: PageProps) {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) submitPara(e.currentTarget);
             }}
             onKeyDown={(e) => {
-              e.stopPropagation(); // Strg+Z, Werkzeug-Kürzel gehören dem Absatz
+              if (comboOf(e) !== KEYS.save) e.stopPropagation(); // Strg+Z, Werkzeug-Kürzel gehören dem Absatz
               if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) (document.activeElement as HTMLElement | null)?.blur();
             }}
           >
@@ -1486,6 +1496,7 @@ export function PageView(p: PageProps) {
               ref={taRef}
               name="text"
               defaultValue={para.text}
+              onInput={(e) => void (draft.current = e.currentTarget.value)}
               className="block resize-none bg-white outline-1 outline-accent outline-dashed"
               style={{
                 width: pw * zoom + 4, minHeight: (y1 - y0) * zoom + 4, padding: 2, font: `${fs}px ${family(para.font)}`,
@@ -1517,7 +1528,7 @@ export function PageView(p: PageProps) {
               defaultValue={edit.text ?? edit.item.text}
               onBlur={(e) => commitText(e.currentTarget.value)}
               onKeyDown={(e) => {
-                e.stopPropagation(); // Strg+Z usw. gehören dem Textfeld
+                if (comboOf(e) !== KEYS.save) e.stopPropagation(); // Strg+Z usw. gehören dem Textfeld
                 if (e.key === "Escape") esc.current = true;
                 if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) e.currentTarget.blur();
               }}
