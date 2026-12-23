@@ -59,6 +59,10 @@ export default function App() {
   if (splitSide.split !== state.split) setSplitSide({ split: state.split, open: false });
   const nextId = useRef(1);
   const opening = useRef<string[]>([]);
+  /** Sitzung erst speichern, wenn sie vollständig wiederhergestellt ist */
+  const sessionReady = useRef(false);
+  /** geschlossene Dokumente: die Wiederherstellung setzt sie nicht wieder ein */
+  const closed = useRef(new Set<number>());
   /** je Ansicht: `${id}`, zweite Ansicht derselben PDF `${id}b` */
   const [apis] = useState(() => new Map<string, DocApi>());
   const split = useRef<HTMLDivElement>(null);
@@ -103,6 +107,7 @@ export default function App() {
 
   async function close(t: Tab) {
     if (!(await confirmLeave(t))) return;
+    closed.current.add(t.id);
     setState((s) => closeTab(s, t.id));
     dropDoc(t.id);
     setInits((m) => {
@@ -166,12 +171,16 @@ export default function App() {
    */
   async function restore() {
     const s = loadSession();
-    if (!s) return;
+    if (!s) return void (sessionReady.current = true);
     const gone: string[] = [];
     const got: ({ id: number; snap: Snap } | undefined)[] = [];
     const apply = (ss: Session) => {
-      const next = fromSession(ss, s.files.map((_, i) => got[i]?.id));
-      setInits((m) => new Map([...m, ...got.flatMap((g) => (g ? [[g.id, g.snap] as const] : []))]));
+      const kept = s.files.map((_, i) => {
+        const g = got[i];
+        return g && !closed.current.has(g.id) ? g : undefined;
+      });
+      const next = fromSession(ss, kept.map((g) => g?.id));
+      setInits((m) => new Map([...m, ...kept.flatMap((g) => (g ? [[g.id, g.snap] as const] : []))]));
       setStarts(new Map(got.flatMap((g, i) => (g && s.files[i] ? [[g.id, s.files[i]] as const] : []))));
       // schon sichtbarer Tab kann inzwischen bearbeitet sein → dirty behalten
       setState((st) => ({ ...next, tabs: next.tabs.map((t) => st.tabs.find((o) => o.id === t.id) ?? t) }));
@@ -190,10 +199,13 @@ export default function App() {
     setRatio(s.ratio);
     setSplitSide({ split: s.split, open: s.side });
     setMissing(gone);
+    sessionReady.current = true;
   }
 
   /** Sitzung beim Beenden: Tabs + Ansicht je Dokument, Fenster (maximiert/minimiert → Größe davor) */
   async function saveSession() {
+    // Schließen während des Ladens: alte Sitzung behalten
+    if (!sessionReady.current) return;
     const w = getCurrentWindow();
     let win = loadSession()?.win;
     try {
