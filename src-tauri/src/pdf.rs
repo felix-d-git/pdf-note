@@ -3,11 +3,13 @@ use mupdf::pdf::{InsertPdfOptions, InsertPosition, LineEndingStyle, PdfAnnotatio
 use mupdf::pdf::page::{InsertImageOptions, PageImageSource};
 use mupdf::{Colorspace, Document, Error, Image, ImageFormat, Matrix, Point, Quad, Rect, Size, TextPageFlags};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::Path;
 
 /// Schlüssel im Annotations-Dictionary: markiert eigene Objekte und hält die Sitzungsdaten
 /// (Druckpunkte, Größe). Fremde Reader ignorieren unbekannte Schlüssel.
 const OWN_KEY: &str = "PDFNote";
+const FP_KEY: &str = "PDFNoteFP";
 
 /// Text jeder Seite – Prüfgröße für Speichern → Neu-Öffnen.
 pub fn page_texts(doc: &Document) -> Result<Vec<String>, Error> {
@@ -726,7 +728,47 @@ fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Opti
     if matches!(it.kind, Kind::Axes | Kind::Solid) {
         lines_ap(doc, page, &annot, it)?;
     }
+    let mut obj = annot.object();
+    let fp = fingerprint(&obj)?.to_string();
+    obj.dict_put(FP_KEY, PdfObject::new_string(&fp)?)?;
     Ok(())
+}
+
+/// Was andere Programme beim Bearbeiten ändern (Lage, Inhalt, Farbe) – beim Speichern mit abgelegt.
+fn fingerprint(o: &PdfObject) -> Result<Value, Error> {
+    fn value(o: &PdfObject) -> Result<Value, Error> {
+        Ok(if o.is_array()? {
+            let items = (0..o.len()? as i32).map(|i| o.get_array(i)?.map_or(Ok(Value::Null), |x| value(&x)));
+            Value::Array(items.collect::<Result<_, _>>()?)
+        } else if o.is_number()? {
+            f64::from(o.as_float()?).into()
+        } else if o.is_name()? {
+            String::from_utf8_lossy(&o.as_name()?).into_owned().into()
+        } else if o.is_string()? {
+            o.as_string()?.into()
+        } else {
+            Value::Null
+        })
+    }
+    let keys = ["Subtype", "Rect", "Contents", "C", "IC", "CA", "InkList", "L", "Vertices", "QuadPoints", "DA"];
+    let values = keys.iter().map(|k| o.get_dict(*k)?.map_or(Ok(Value::Null), |v| value(&v)));
+    Ok(Value::Array(values.collect::<Result<_, _>>()?))
+}
+
+/// Gleich bis auf Rundung beim Neuschreiben.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y)),
+        (Value::Number(x), Value::Number(y)) => (x.as_f64().unwrap_or(f64::NAN) - y.as_f64().unwrap_or(f64::NAN)).abs() < 0.05,
+        _ => a == b,
+    }
+}
+
+/// Fremdprogramm hat die eigene Annotation verändert? Dateien ohne Fingerabdruck: nein.
+fn changed_elsewhere(o: &PdfObject) -> Result<bool, Error> {
+    let Some(old) = o.get_dict(FP_KEY)? else { return Ok(false) };
+    let old = serde_json::from_str::<Value>(&old.as_string()?).ok();
+    Ok(!old.is_some_and(|old| fingerprint(o).is_ok_and(|now| same(&old, &now))))
 }
 
 /// Namen der PDF-Ebenen (Optional Content Groups) für Ebene 2 und 3; Ebene 1 (PDF-Inhalt) hat keine.
@@ -860,6 +902,10 @@ pub fn take_own(doc: &PdfDocument, pages: std::ops::Range<i32>) -> Result<Vec<It
         let mut page = doc.load_pdf_page(page_no)?;
         let mut own = Vec::new();
         for a in page.annotations() {
+            // anderswo verändert → als fremde stehen lassen, sonst überschriebe der alte Stand die Änderung
+            if changed_elsewhere(&a.object())? {
+                continue;
+            }
             let data = a.object().get_dict(OWN_KEY)?.map(|d| d.as_string()).transpose()?;
             if let Some(mut it) = data.and_then(|d| serde_json::from_str::<Item>(&d).ok()) {
                 it.page = page_no;
@@ -1639,5 +1685,47 @@ mod tests {
         png.extend(20_000u32.to_be_bytes());
         png.extend(b"\x08\x02\0\0\0\0\0\0\0\0\0\0\0IDAT\0\0\0\0\0\0\0\0IEND\0\0\0\0");
         assert_eq!(image_b64(&png).unwrap_err(), "Bild zu groß");
+    }
+
+    #[test]
+    fn extern_geaenderte_objekte_bleiben_stehen() {
+        let path = tmp("fingerprint");
+        let mut base = PdfDocument::new();
+        base.new_page(Size::A4).unwrap();
+        let all = all_kinds();
+        save(&base, &all, &path, false, Crypt::Keep).unwrap();
+        let doc = open(&path).unwrap();
+        let page = doc.load_pdf_page(0).unwrap();
+        // anderes Programm: erstes Objekt verschoben, Textfeld umgeschrieben
+        let mut moved = page.annotations().next().unwrap().object();
+        let mut rect = doc.new_array().unwrap();
+        for v in [400.0, 400.0, 480.0, 450.0] {
+            rect.array_push(PdfObject::new_real(v).unwrap()).unwrap();
+        }
+        moved.dict_put("Rect", rect).unwrap();
+        for a in page.annotations() {
+            let mut o = a.object();
+            if o.get_dict("Contents").unwrap().is_some_and(|c| c.as_string().unwrap() == "Frage") {
+                o.dict_put("Contents", PdfObject::new_string("Antwort").unwrap()).unwrap();
+            }
+        }
+        drop(page);
+        let taken = take_own(&doc, 0..1).unwrap();
+        assert_eq!(taken.len(), all.len() - 2);
+        save(&doc, &taken, &path, false, Crypt::Keep).unwrap();
+        let back = open(&path).unwrap();
+        assert_eq!(annotations(&back, 0).unwrap().len(), all.len());
+        let objects: Vec<_> = back.load_pdf_page(0).unwrap().annotations().map(|a| a.object()).collect();
+        assert!(objects.iter().any(|o| {
+            let r = o.get_dict("Rect").unwrap().unwrap();
+            (r.get_array(0).unwrap().unwrap().as_float().unwrap() - 400.0).abs() < 0.1
+        }));
+        assert!(objects.iter().any(|o| o.get_dict("Contents").unwrap().is_some_and(|c| c.as_string().unwrap() == "Antwort")));
+        // ohne Fingerabdruck (alte Dateien): wie bisher übernehmen
+        for mut o in objects {
+            o.dict_delete(FP_KEY).unwrap();
+        }
+        assert_eq!(take_own(&back, 0..1).unwrap().len(), all.len());
+        let _ = std::fs::remove_file(path);
     }
 }
