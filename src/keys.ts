@@ -16,7 +16,7 @@ export const KEYS = {
   pen1: "Q", pen2: "W", pen3: "E", mark1: "Umschalt+Q", mark2: "Umschalt+W", mark3: "Umschalt+E",
   image: "I", rotate: "Strg+Umschalt+D", layer1: "1", layer2: "2", layer3: "3",
   selectAll: "Strg+A", copy: "Strg+C", cut: "Strg+X", paste: "Strg+V", del: "Entf / Rücktaste", nudge: "← / → / ↑ / ↓",
-  escape: "Esc", menu: "Menütaste / Umschalt+F10", search: "Strg+F", zoomIn: "Strg++ / Strg+=", zoomOut: "Strg+-",
+  escape: "Esc", menu: "Menütaste / Umschalt+F10", search: "Strg+F", zoomIn: "Strg++ / Strg+=", zoomOut: "Strg+-", fitWidth: "Strg+0",
 } as const satisfies Partial<Record<keyof Strings, string>>;
 
 export const combos = (k: string) => k.split(" / ");

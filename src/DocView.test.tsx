@@ -36,8 +36,8 @@ const key = (k: string, ctrlKey = false) => act(() => void window.dispatchEvent(
 let root: Root;
 let host: HTMLDivElement;
 const apis = new Map<string, DocApi>();
-const mount = (items: Item[] = []) => {
-  const init: Snap = { items, rev: 0, sizes: [[600, 800]] };
+const mount = (items: Item[] = [], encrypted = false) => {
+  const init: Snap = { items, rev: 0, sizes: [[600, 800]], encrypted };
   root = createRoot(host);
   act(() => root.render(<DocView id={1} view="1" path="a.pdf" init={init} visible active marked={false} settings={DEFAULT_SETTINGS} style={{}}
     apis={apis} sideOpen={false} onSide={() => {}} onDirty={() => {}} onFocus={() => {}} />));
@@ -122,4 +122,51 @@ test("#86 geänderter Markdown-Editor zählt beim Schließen als ungespeichert",
     ta.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(await apis.get("1")?.leave()).toBe(true);
+});
+
+const press = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)?.click());
+
+test("#101 Schwärzen-Modus ist sichtbar, Esc beendet ihn", () => {
+  mount();
+  press(T.redact);
+  expect(host.textContent).toContain(T.redactHint);
+  key("Escape");
+  expect(host.textContent).not.toContain(T.redactHint);
+});
+
+test("#101 nach dem Platzieren der Unterschrift gilt wieder das vorige Werkzeug", async () => {
+  vi.stubGlobal("Image", class { naturalWidth = 10; naturalHeight = 10; decode = () => Promise.resolve(); });
+  localStorage.setItem("pdfnote.sign", JSON.stringify({ sign: "AAAA" }));
+  mount();
+  key("r");
+  key("Escape");
+  key("p");
+  press(T.sign);
+  expect(page.p.tool).toBe("sign");
+  act(() => page.p.onSign("sign", 50, 50));
+  await tick();
+  expect(page.p.items).toHaveLength(1);
+  expect(page.p.tool).toBe("pen");
+});
+
+test("#101 zu hohe Seitenzahl meldet die Seitenzahl des Dokuments", () => {
+  mount();
+  const input = host.querySelector<HTMLInputElement>(`input[aria-label="${T.page}"]`) as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "99");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => input.form?.requestSubmit());
+  expect(host.textContent).toContain(T.pageTooHigh(1));
+});
+
+test("#77 geschütztes Original: Verschlüsseln vorbelegt, Passwort leer, Abschalten warnt", () => {
+  mount([], true);
+  press(T.saveAs);
+  const lock = () => host.querySelector(`button[aria-label="${T.encrypt}"]`) as HTMLButtonElement;
+  expect(lock().getAttribute("aria-pressed")).toBe("true");
+  expect([...host.querySelectorAll<HTMLInputElement>('input[type="password"]')].map((i) => i.value)).toEqual(["", ""]);
+  expect(host.textContent).not.toContain(T.plainCopy);
+  act(() => lock().click());
+  expect(host.textContent).toContain(T.plainCopy);
 });
