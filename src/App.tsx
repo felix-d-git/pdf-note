@@ -363,6 +363,24 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // aktiven Tab in die Leiste(n) scrollen
+  useEffect(() => {
+    root.current?.querySelectorAll("[data-tab] [aria-selected=true]").forEach((el) => el.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+  }, [panes, state.split, tabs.length]);
+
+  /** Pfeiltasten/Pos1/Ende in der Tab-Leiste: wählen und Fokus mitnehmen */
+  const tabKey = (i: number, pane?: Pane) => (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const n = tabs.length;
+    const j = ({ ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 } as Record<string, number>)[e.key];
+    const t = j === undefined ? undefined : tabs[j];
+    if (!t) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setState((s) => (pane === undefined ? show(s, t.id) : pickDoc(s, t.id, pane)));
+    e.currentTarget.closest("[role=tablist]")?.querySelector<HTMLElement>(`[data-tab="${j}"] [role=tab]`)?.focus();
+  };
+
   // Tabs per Zeiger umsortieren (wie Vorschaubilder: HTML5-Drag&Drop geht in Tauri bei aktivem Datei-Drop nicht)
   const tabDown = (i: number) => (e: React.PointerEvent) => {
     if (e.buttons === 1) tabDrag.current = { from: i, x: e.clientX, y: e.clientY, moved: false };
@@ -439,7 +457,7 @@ export default function App() {
 
   /** Tab-Leiste: ohne `pane` die eine Leiste im Kopf, sonst die einer Split-Hälfte (zeigt alle Dokumente, Klick nur für diese Hälfte) */
   const tabBar = (pane?: Pane) => (
-    <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" onPointerMove={barMove} onPointerUp={barUp} onPointerCancel={() => {
+    <div role="tablist" aria-label={T.openDocs} className="flex min-w-0 flex-1 gap-1 overflow-x-auto" onPointerMove={barMove} onPointerUp={barUp} onPointerCancel={() => {
       tabDrag.current = null;
       setDrop(undefined);
     }}>
@@ -447,24 +465,34 @@ export default function App() {
         // ohne Split: Hälfte 0; mit Split: nur das Dokument dieser Leiste
         const shown = pane === undefined ? paneOf(t.id) !== undefined : panes[pane] === t.id;
         const lit = shown && (pane ?? 0) === state.active;
+        // roving tabindex: nur der gezeigte Tab der Leiste (sonst der erste) liegt in der Tab-Reihenfolge
+        const any = pane === undefined ? paneOf(activeId(state) ?? -1) !== undefined : panes[pane] !== undefined;
+        const stop = (any ? shown : i === 0) ? 0 : -1;
         const mark = drop?.to === i && i !== drop.from ? (i < drop.from ? " border-l-accent" : " border-r-accent") : "";
         return (
           <div
             key={t.id}
+            role="presentation"
             data-tab={i}
             title={t.path}
             onPointerDown={tabDown(i)}
             onClick={() => setState((s) => (pane === undefined ? show(s, t.id) : pickDoc(s, t.id, pane)))}
+            // Mittelklick schließt; ohne preventDefault startet WebView2 den Bildlauf
+            onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+            onAuxClick={(e) => e.button === 1 && void close(t)}
             className={`flex shrink-0 cursor-default items-center gap-1 rounded-xs border-2 border-transparent py-0.5 pr-1 pl-2.5 text-sm select-none ${
               lit ? "bg-raised text-ink" : shown ? "bg-surface text-ink-2" : "text-ink-2 hover:bg-surface"
             }${mark}`}
           >
-            <span className="max-w-48 truncate">{t.dirty && <span className="text-accent">* </span>}{fileName(t.path)}</span>
+            <button type="button" role="tab" aria-selected={shown} tabIndex={stop} className="max-w-48 cursor-default truncate rounded-xs" onKeyDown={tabKey(i, pane)}>
+              {t.dirty && <span className="text-accent">* </span>}{fileName(t.path)}
+            </button>
             <IconBtn
               icon={X}
-              label={T.close}
+              label={`${T.close}: ${fileName(t.path)}`}
               keys={KEYS.close}
-              className="rounded-xs p-0.5 text-ink-3 hover:bg-line hover:text-ink"
+              tabIndex={stop}
+              className="rounded-xs p-1 text-ink-3 hover:bg-line hover:text-ink"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();

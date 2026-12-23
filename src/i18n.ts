@@ -61,6 +61,8 @@ const de = {
     ["Speichern", "Strg+S schreibt alles in die PDF selbst – keine Zusatzdateien. Andere Programme zeigen deine Notizen ebenfalls."],
     ["Hilfe", "F1 oder ? öffnet die Hilfe mit allen Tasten. Dort kannst du diese Tour jederzeit neu starten."],
   ] as [string, string][],
+  // Start und Tabs
+  openDocs: "Offene Dokumente",
 };
 export type Strings = typeof de;
 
@@ -126,6 +128,8 @@ const en: Strings = {
     ["Save", "Ctrl+S writes everything into the PDF itself – no extra files. Other programs show your notes too."],
     ["Help", "F1 or ? opens the help with every key. You can restart this tour from there at any time."],
   ],
+  // Start und Tabs
+  openDocs: "Open documents",
 };
 
 export const STRINGS = { de, en };
