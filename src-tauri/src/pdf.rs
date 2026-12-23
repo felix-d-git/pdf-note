@@ -999,6 +999,10 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             let is_pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
             if is_pdf {
+                // gesperrte PDF ergäbe leere Seiten → vor jeder Änderung abbrechen
+                if PdfDocument::from_bytes(&bytes).and_then(|d| d.needs_password()).map_err(err)? {
+                    return Err(NEED_PASSWORD.into());
+                }
                 insert_pdf_bytes(doc, &bytes, *at).map_err(err)
             } else {
                 let img = Image::from_bytes(&bytes).map_err(err)?;
@@ -1545,5 +1549,19 @@ mod tests {
         for p in [src, png, out] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    #[test]
+    fn gesperrte_pdf_einfuegen_meldet_fehler_und_aendert_nichts() {
+        let mut other = PdfDocument::new();
+        other.new_page(Size::A4).unwrap();
+        let src = tmp("insert-locked");
+        save_atomic(&other, &src, Crypt::Aes256("geheim")).unwrap();
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        let e = page_op(&mut doc, &PageOp::InsertFile { at: 1, path: src.clone() }).unwrap_err();
+        assert_eq!(e, NEED_PASSWORD);
+        assert_eq!(doc.page_count().unwrap(), 1);
+        let _ = std::fs::remove_file(src);
     }
 }
