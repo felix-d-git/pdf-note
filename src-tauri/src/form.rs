@@ -116,7 +116,7 @@ pub struct NewField {
 
 /// Alle Feldnamen des Dokuments (voll qualifiziert) – Namen müssen eindeutig sein,
 /// sonst teilen sich zwei Felder einen Wert.
-fn all_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
+pub(crate) fn all_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
     let mut out = Vec::new();
     for i in 0..doc.page_count()? {
         for w in doc.load_pdf_page(i)?.widgets() {
@@ -126,24 +126,33 @@ fn all_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
     Ok(out)
 }
 
+/// Eintrag `key` in `dict`, bei Bedarf mit `new` angelegt. Zurückgelesen, weil `clone` direkte Objekte
+/// tief kopiert – Änderungen an einer Kopie gingen verloren.
+pub(crate) fn entry(dict: &mut PdfObject, key: &str, new: PdfObject) -> Result<PdfObject, Error> {
+    if dict.get_dict(key)?.is_none() {
+        dict.dict_put(key, new)?;
+    }
+    dict.get_dict(key)?.ok_or(Error::UnexpectedNullPtr)
+}
+
+/// `/AcroForm` und `/Fields`, bei Bedarf angelegt.
+pub(crate) fn acroform(doc: &mut PdfDocument) -> Result<(PdfObject, PdfObject), Error> {
+    let mut form = match doc.catalog()?.get_dict("AcroForm")? {
+        Some(a) => a,
+        None => {
+            let a = doc.add_object(&doc.new_dict()?)?;
+            doc.catalog()?.dict_put("AcroForm", a.clone())?; // Verweis: Kopie zeigt auf dasselbe Objekt
+            a
+        }
+    };
+    let fields = entry(&mut form, "Fields", doc.new_array()?)?;
+    Ok((form, fields))
+}
+
 /// Standardschrift fürs Formular (`/DR /Font /<key>`), falls noch nicht da.
 fn ensure_font(doc: &mut PdfDocument, form: &mut PdfObject, key: &str, base: &str) -> Result<(), Error> {
-    let mut dr = match form.get_dict("DR")? {
-        Some(d) => d,
-        None => {
-            let d = doc.new_dict()?;
-            form.dict_put("DR", d.clone())?;
-            d
-        }
-    };
-    let mut fonts = match dr.get_dict("Font")? {
-        Some(f) => f,
-        None => {
-            let d = doc.new_dict()?;
-            dr.dict_put("Font", d.clone())?;
-            d
-        }
-    };
+    let mut dr = entry(form, "DR", doc.new_dict()?)?;
+    let mut fonts = entry(&mut dr, "Font", doc.new_dict()?)?;
     if fonts.get_dict(key)?.is_none() {
         let mut f = doc.new_dict()?;
         f.dict_put("Type", PdfObject::new_name("Font")?)?;
@@ -202,22 +211,7 @@ pub fn create(doc: &mut PdfDocument, page: i32, f: &NewField) -> Result<(), Stri
         if all_names(doc)?.iter().any(|n| n == name) {
             return Ok(Err(format!("Feldname „{name}\" ist schon vergeben")));
         }
-        let mut form = match doc.catalog()?.get_dict("AcroForm")? {
-            Some(a) => a,
-            None => {
-                let a = doc.add_object(&doc.new_dict()?)?;
-                doc.catalog()?.dict_put("AcroForm", a.clone())?;
-                a
-            }
-        };
-        let mut fields = match form.get_dict("Fields")? {
-            Some(f) => f,
-            None => {
-                let f = doc.new_array()?;
-                form.dict_put("Fields", f.clone())?;
-                f
-            }
-        };
+        let (mut form, mut fields) = acroform(doc)?;
         ensure_font(doc, &mut form, "Helv", "Helvetica")?;
         ensure_font(doc, &mut form, "ZaDb", "ZapfDingbats")?;
         if form.get_dict("DA")?.is_none() {
@@ -395,6 +389,16 @@ mod tests {
         let doc = PdfDocument::from_bytes(&crate::pdf::to_bytes(&doc).unwrap()).unwrap();
         let r = fields(&doc, 0).unwrap().into_iter().find(|f| f.name == "T").unwrap().rect;
         assert!(r.iter().zip([30.0, 100.0, 150.0, 130.0]).all(|(a, b)| (a - b).abs() < 0.01), "{r:?}");
+    }
+
+    #[test]
+    fn erstes_feld_steht_im_formular() {
+        let mut doc = PdfDocument::new();
+        doc.new_page(mupdf::Size::A4).unwrap();
+        create(&mut doc, 0, &NewField { kind: "text".into(), name: "T".into(), rect: [20.0, 20.0, 90.0, 40.0], options: vec![] }).unwrap();
+        let form = doc.catalog().unwrap().get_dict("AcroForm").unwrap().unwrap();
+        assert_eq!(form.get_dict("Fields").unwrap().unwrap().len().unwrap(), 1);
+        assert!(form.get_dict("DR").unwrap().unwrap().get_dict("Font").unwrap().unwrap().get_dict("Helv").unwrap().is_some());
     }
 
     #[test]

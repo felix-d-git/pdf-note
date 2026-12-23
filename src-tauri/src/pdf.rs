@@ -4,6 +4,7 @@ use mupdf::pdf::page::{InsertImageOptions, PageImageSource};
 use mupdf::{Colorspace, Document, Error, Image, ImageFormat, Matrix, Point, Quad, Rect, Size, TextPageFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Schlüssel im Annotations-Dictionary: markiert eigene Objekte und hält die Sitzungsdaten
@@ -1208,14 +1209,128 @@ pub fn copy_pages(doc: &PdfDocument, pages: &[i32], items: &[Item]) -> Result<()
 }
 
 /// Fügt die Seiten der PDF `bytes` vor `at` ein (mit Annotationen; eigene Objekte kommen als `items` zurück).
+/// Formularfelder werden ins Formular eingetragen, interne Links auf die eingefügten Seiten umgebogen.
 fn insert_pdf_bytes(doc: &mut PdfDocument, bytes: &[u8], at: i32) -> Result<OpResult, Error> {
-    let src = PdfDocument::from_bytes(bytes)?;
+    let src = PdfDocument::from_bytes(bytes)?; // Wegwerf-Kopie, wird für das Grafting zurechtgeschnitten
+    prune_fields(&src)?;
+    relink(&src)?;
     let annots = page_annots(&src)?;
+    let taken = field_names(doc)?; // vor dem Einfügen: nur die Namen des Ziels
     let opts = InsertPdfOptions { target: InsertPosition::Before(at as usize), ..Default::default() };
     let n = doc.insert_pdf(&src, opts)?.page_count as i32;
-    copy_annots(doc, at, &annots)?;
+    copy_annots(doc, &src, at, &annots, taken)?;
     let items = take_own(doc, at..at + n)?;
     Ok(OpResult { inserted: n, items, warning: None })
+}
+
+fn is_name(o: Option<PdfObject>, name: &[u8]) -> bool {
+    o.is_some_and(|o| o.as_name().is_ok_and(|n| n == name))
+}
+
+/// Feldgruppen auf die vorhandenen Widgets stutzen: Knöpfe auf nicht mitkopierten Seiten zögen sonst
+/// ihre Seite als Waisenobjekt mit.
+fn prune_fields(src: &PdfDocument) -> Result<(), Error> {
+    let (mut live, mut groups) = (HashSet::new(), Vec::new());
+    for i in 0..src.page_count()? {
+        let Some(annots) = src.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in 0..annots.len()? as i32 {
+            let Some(mut node) = annots.get_array(j)? else { continue };
+            if !is_name(node.get_dict("Subtype")?, b"Widget") || !node.is_indirect()? {
+                continue;
+            }
+            live.insert(node.as_indirect()?);
+            while let Some(p) = node.get_dict("Parent")? {
+                if !p.is_indirect()? || !live.insert(p.as_indirect()?) {
+                    break;
+                }
+                groups.push(p.clone());
+                node = p;
+            }
+        }
+    }
+    for g in groups {
+        let Some(mut kids) = g.get_dict("Kids")? else { continue };
+        for j in (0..kids.len()? as i32).rev() {
+            if let Some(k) = kids.get_array(j)? {
+                if k.is_indirect()? && !live.contains(&k.as_indirect()?) {
+                    kids.array_delete(j)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Interne Linkziele (auch benannte) durch den Seitenindex ersetzen – Seitenobjekte überleben das
+/// Kopieren nicht. Ziel nicht dabei → Link bzw. Sprung-Aktion entfernen.
+fn relink(src: &PdfDocument) -> Result<(), Error> {
+    let mut page_of = HashMap::new();
+    for i in 0..src.page_count()? {
+        page_of.insert(src.find_page(i)?.as_indirect()?, i);
+    }
+    for i in 0..src.page_count()? {
+        let Some(mut annots) = src.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in (0..annots.len()? as i32).rev() {
+            let Some(mut a) = annots.get_array(j)? else { continue };
+            let link = is_name(a.get_dict("Subtype")?, b"Link");
+            let goto = match a.get_dict("A")? {
+                Some(act) if is_name(act.get_dict("S")?, b"GoTo") => act.get_dict("D")?,
+                _ => None,
+            };
+            let direct = if link { a.get_dict("Dest")? } else { None };
+            let Some(dest) = direct.or(goto) else { continue };
+            match target(src, dest, &page_of)? {
+                Some(d) if link => {
+                    a.dict_delete("A")?;
+                    a.dict_put("Dest", d)?;
+                }
+                Some(d) => {
+                    let mut act = src.new_dict()?;
+                    act.dict_put("S", PdfObject::new_name("GoTo")?)?;
+                    act.dict_put("D", d)?;
+                    a.dict_put("A", act)?;
+                }
+                None if link => annots.array_delete(j)?,
+                None => a.dict_delete("A")?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ziel als neues Array mit Seitenindex an erster Stelle; `None` = nicht auf einer der Seiten.
+fn target(src: &PdfDocument, mut d: PdfObject, page_of: &HashMap<i32, i32>) -> Result<Option<PdfObject>, Error> {
+    if d.is_name()? || d.is_string()? {
+        let key = if d.is_name()? { String::from_utf8_lossy(&d.as_name()?).into_owned() } else { d.as_string()? };
+        let found = match src.catalog()?.get_dict("Dests")? {
+            Some(dests) => dests.get_dict(key.as_str())?,
+            None => None,
+        };
+        let found = match found {
+            Some(f) => Some(f),
+            None => src.load_name_tree(PdfObject::new_name("Dests")?)?.get_dict(key.as_str())?,
+        };
+        let Some(f) = found else { return Ok(None) };
+        d = f;
+    }
+    if d.is_dict()? {
+        let Some(inner) = d.get_dict("D")? else { return Ok(None) };
+        d = inner;
+    }
+    if !d.is_array()? {
+        return Ok(None);
+    }
+    let Some(first) = d.get_array(0)? else { return Ok(None) };
+    let Some(&page) = first.is_indirect()?.then(|| first.as_indirect()).transpose()?.and_then(|n| page_of.get(&n)) else { return Ok(None) };
+    let mut out = src.new_array()?;
+    out.array_push(PdfObject::new_int(page)?)?;
+    for k in 1..d.len()? as i32 {
+        out.array_push(match d.get_array(k)? {
+            Some(x) => x,
+            None => PdfObject::new_null(),
+        })?;
+    }
+    Ok(Some(out))
 }
 
 /// `Annots` je Seite, ohne `/P`: sonst zieht das Grafting die Quellseite als Waisenobjekt mit.
@@ -1235,18 +1350,111 @@ fn page_annots(src: &PdfDocument) -> Result<Vec<Option<PdfObject>>, Error> {
         .collect()
 }
 
-/// MuPDFs graft_page übernimmt keine Annotationen (nur Inhalt/Ressourcen/Boxen) → nachträglich kopieren.
-fn copy_annots(doc: &PdfDocument, at: i32, annots: &[Option<PdfObject>]) -> Result<(), Error> {
-    for (i, a) in annots.iter().enumerate() {
-        let Some(a) = a else { continue };
-        let mut page = doc.load_pdf_page(at + i as i32)?.object();
-        let copy = doc.graft_object(a)?;
-        for j in 0..copy.len()? as i32 {
-            if let Some(mut x) = copy.get_array(j)? {
-                x.dict_put("P", page.clone())?;
+/// Namen der obersten Formularfelder im Dokument.
+fn field_names(doc: &PdfDocument) -> Result<HashSet<String>, Error> {
+    let mut out: HashSet<String> = crate::form::all_names(doc)?.iter().filter_map(|n| n.split('.').next().map(str::to_string)).collect();
+    if let Some(fields) = doc.catalog()?.get_dict("AcroForm")?.map(|a| a.get_dict("Fields")).transpose()?.flatten() {
+        for i in 0..fields.len()? as i32 {
+            if let Some(t) = fields.get_array(i)?.map(|f| f.get_dict("T")).transpose()?.flatten() {
+                out.insert(t.as_string()?);
             }
         }
+    }
+    Ok(out)
+}
+
+/// MuPDFs graft_page übernimmt keine Annotationen (nur Inhalt/Ressourcen/Boxen) → nachträglich kopieren.
+/// Eine gemeinsame Graft-Map: Feldgruppen über mehrere Seiten bleiben eine Gruppe.
+fn copy_annots(doc: &mut PdfDocument, src: &PdfDocument, at: i32, annots: &[Option<PdfObject>], mut taken: HashSet<String>) -> Result<(), Error> {
+    let mut map = doc.new_graft_map()?;
+    let (mut roots, mut seen) = (Vec::new(), HashSet::new());
+    for (i, a) in annots.iter().enumerate() {
+        let Some(a) = a else { continue };
+        let mut page = doc.find_page(at + i as i32)?;
+        let mut copy = doc.new_array()?;
+        for j in 0..a.len()? as i32 {
+            let Some(x) = a.get_array(j)? else { continue };
+            let mut x = map.graft_object(&x)?;
+            if !x.is_indirect()? {
+                x = doc.add_object(&x)?;
+            }
+            x.dict_put("P", page.clone())?;
+            // Seitenindex aus `relink` → Seitenobjekt
+            let dest = match x.get_dict("Dest")? {
+                Some(d) => Some(d),
+                None => x.get_dict("A")?.map(|a| a.get_dict("D")).transpose()?.flatten(),
+            };
+            if let Some(mut d) = dest {
+                if d.is_array()? {
+                    if let Some(first) = d.get_array(0)? {
+                        if first.is_int()? {
+                            d.array_put(0, doc.find_page(at + first.as_int()?)?)?;
+                        }
+                    }
+                }
+            }
+            if is_name(x.get_dict("Subtype")?, b"Widget") {
+                let mut root = x.clone();
+                for _ in 0..32 {
+                    let Some(p) = root.get_dict("Parent")? else { break };
+                    root = p;
+                }
+                if root.is_indirect()? && seen.insert(root.as_indirect()?) {
+                    roots.push(root);
+                }
+            }
+            copy.array_push(x)?;
+        }
         page.dict_put("Annots", copy)?;
+    }
+    if roots.is_empty() {
+        return Ok(());
+    }
+
+    let (mut form, mut fields) = crate::form::acroform(doc)?;
+    let from = src.catalog()?.get_dict("AcroForm")?;
+    let da = from.as_ref().map(|f| f.get_dict("DA")).transpose()?.flatten().map(|d| d.as_string()).transpose()?;
+    // Schriften, die das Ziel noch nicht kennt
+    if let Some(dr) = from.as_ref().map(|f| f.get_dict("DR")).transpose()?.flatten().map(|d| d.get_dict("Font")).transpose()?.flatten() {
+        let mut own_dr = crate::form::entry(&mut form, "DR", doc.new_dict()?)?;
+        let mut fonts = crate::form::entry(&mut own_dr, "Font", doc.new_dict()?)?;
+        for i in 0..dr.dict_len()? as i32 {
+            if let (Some(k), Some(v)) = (dr.get_dict_key(i)?, dr.get_dict_val(i)?) {
+                let k = String::from_utf8_lossy(&k.as_name()?).into_owned();
+                if fonts.get_dict(k.as_str())?.is_none() {
+                    fonts.dict_put(k.as_str(), map.graft_object(&v)?)?;
+                }
+            }
+        }
+    }
+    if from.as_ref().map(|f| f.get_dict("NeedAppearances")).transpose()?.flatten().is_some_and(|n| n.as_bool().unwrap_or(false)) {
+        form.dict_put("NeedAppearances", PdfObject::new_bool(true))?;
+    }
+
+    // gleiche Namen wären in PDF ein und dasselbe Feld → umbenennen
+    let mut incoming = HashSet::new();
+    for r in &roots {
+        if let Some(t) = r.get_dict("T")? {
+            incoming.insert(t.as_string()?);
+        }
+    }
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    for mut root in roots {
+        if let Some(t) = root.get_dict("T")?.map(|t| t.as_string()).transpose()? {
+            if taken.contains(&t) && !renamed.contains_key(&t) {
+                let new = (2..).map(|n| format!("{t}_{n}")).find(|n| !taken.contains(n) && !incoming.contains(n)).unwrap_or_default();
+                taken.insert(new.clone());
+                renamed.insert(t.clone(), new);
+            }
+            if let Some(new) = renamed.get(&t) {
+                root.dict_put("T", PdfObject::new_string(new)?)?;
+            }
+        }
+        // bisher vom Quellformular geerbtes Standard-Aussehen mitnehmen
+        if let (Some(da), None) = (&da, root.get_dict("DA")?) {
+            root.dict_put("DA", PdfObject::new_string(da)?)?;
+        }
+        fields.array_push(root)?;
     }
     Ok(())
 }
@@ -1727,5 +1935,66 @@ mod tests {
         }
         assert_eq!(take_own(&back, 0..1).unwrap().len(), all.len());
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Zwei Seiten: Link 1→2 (direkt und als benanntes Ziel), Textfeld "Name" und Radiogruppe über beide Seiten.
+    fn form_src() -> PdfDocument {
+        let pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /Dests << /zwei [4 0 R /Fit] >> /AcroForm << /Fields [7 0 R 8 0 R] /DA (/Helv 0 Tf 0 g) >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R 7 0 R 9 0 R] >> endobj\n\
+             4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [10 0 R] >> endobj\n\
+             5 0 obj << /Type /Annot /Subtype /Link /Rect [10 10 50 30] /Dest [4 0 R /XYZ 0 200 0] >> endobj\n\
+             6 0 obj << /Type /Annot /Subtype /Link /Rect [60 10 90 30] /A << /S /GoTo /D /zwei >> >> endobj\n\
+             7 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [10 100 100 120] >> endobj\n\
+             8 0 obj << /FT /Btn /Ff 49152 /T (Wahl) /V /Off /Kids [9 0 R 10 0 R] >> endobj\n\
+             9 0 obj << /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [10 170 20 180] >> endobj\n\
+             10 0 obj << /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [30 170 40 180] >> endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n";
+        PdfDocument::from_bytes(pdf.as_bytes()).unwrap()
+    }
+
+    fn root_fields(doc: &PdfDocument) -> Vec<(String, usize)> {
+        let fields = doc.catalog().unwrap().get_dict("AcroForm").unwrap().unwrap().get_dict("Fields").unwrap().unwrap();
+        (0..fields.len().unwrap() as i32)
+            .map(|i| {
+                let f = fields.get_array(i).unwrap().unwrap();
+                let kids = f.get_dict("Kids").unwrap().map_or(0, |k| k.len().unwrap());
+                (f.get_dict("T").unwrap().unwrap().as_string().unwrap(), kids)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn eingefuegte_seiten_behalten_felder_und_links() {
+        let path = tmp("insert-form");
+        save_atomic(&form_src(), &path, Crypt::Keep).unwrap();
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        page_op(&mut doc, &PageOp::InsertFile { at: 1, path: path.clone() }).unwrap();
+        page_op(&mut doc, &PageOp::InsertFile { at: 3, path: path.clone() }).unwrap();
+        let doc = PdfDocument::from_bytes(&to_bytes(&doc).unwrap()).unwrap();
+        let mut names = root_fields(&doc);
+        names.sort();
+        let want = [("Name", 0), ("Name_2", 0), ("Wahl", 2), ("Wahl_2", 2)].map(|(n, k)| (n.to_string(), k));
+        assert_eq!(names, want);
+        for (from, to) in [(1, 2), (3, 4)] {
+            let l = crate::nav::links(&doc, from).unwrap();
+            assert_eq!(l.iter().map(|l| l.page).collect::<Vec<_>>(), [to, to]);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn kopierte_einzelseite_ohne_haengende_links() {
+        copy_pages(&form_src(), &[0], &[]).unwrap();
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        page_op(&mut doc, &PageOp::Paste { at: 1 }).unwrap();
+        let doc = PdfDocument::from_bytes(&to_bytes(&doc).unwrap()).unwrap();
+        assert_eq!(doc.page_count().unwrap(), 2);
+        assert!(crate::nav::links(&doc, 1).unwrap().is_empty());
+        let mut names = root_fields(&doc);
+        names.sort();
+        assert_eq!(names, [("Name".to_string(), 0), ("Wahl".to_string(), 1)]);
     }
 }
