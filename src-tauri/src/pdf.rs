@@ -869,9 +869,28 @@ pub fn save(doc: &PdfDocument, items: &[Item], path: &Path, flat: bool, crypt: C
     let mut copy = PdfDocument::from_bytes(&to_bytes(doc)?).map_err(|e| e.to_string())?;
     add_items(&mut copy, items, !flat)?;
     if flat {
-        copy.bake(true, false).map_err(|e| e.to_string())?;
+        copy.bake(true, true).map_err(|e| e.to_string())?;
+        // MuPDF verschluckt Fehler beim Einbrennen → nachsehen, sonst ginge eine halbfertige Kopie raus
+        if !baked(&copy).map_err(|e| e.to_string())? {
+            return Err("Einbrennen fehlgeschlagen".into());
+        }
     }
     save_atomic(&copy, path, crypt)
+}
+
+/// Nur noch Links auf den Seiten (keine Anmerkungen, keine Formularfelder)?
+fn baked(doc: &PdfDocument) -> Result<bool, Error> {
+    for i in 0..doc.page_count()? {
+        let Some(a) = doc.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in 0..a.len()? as i32 {
+            if let Some(x) = a.get_array(j)? {
+                if x.get_dict("Subtype")?.is_none_or(|s| !matches!(s.as_name(), Ok(n) if n == b"Link")) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn tmp_path(path: &Path) -> std::path::PathBuf {
@@ -1563,5 +1582,27 @@ mod tests {
         assert_eq!(e, NEED_PASSWORD);
         assert_eq!(doc.page_count().unwrap(), 1);
         let _ = std::fs::remove_file(src);
+    }
+
+    #[test]
+    fn einbrennen_nimmt_formularfelder_mit_und_behaelt_das_aussehen() {
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::new(200.0, 200.0)).unwrap();
+        for (kind, name, rect) in [("text", "T", [20.0, 20.0, 150.0, 50.0]), ("check", "H", [20.0, 80.0, 40.0, 100.0])] {
+            let f = crate::form::NewField { kind: kind.into(), name: name.into(), rect, options: vec![] };
+            crate::form::create(&mut doc, 0, &f).unwrap();
+        }
+        for f in crate::form::fields(&doc, 0).unwrap() {
+            let v = if f.kind == "check" { f.on.clone() } else { "Ausgefüllt".into() };
+            crate::form::set(&mut doc, 0, f.xref, &v).unwrap();
+        }
+        let (open_path, flat_path) = (tmp("bake-open"), tmp("bake-flat"));
+        save(&doc, &[], &open_path, false, Crypt::Keep).unwrap();
+        save(&doc, &[], &flat_path, true, Crypt::Keep).unwrap();
+        let (a, b) = (open(&open_path).unwrap(), open(&flat_path).unwrap());
+        assert!(crate::form::fields(&b, 0).unwrap().is_empty());
+        assert!(b.catalog().unwrap().get_dict("AcroForm").unwrap().is_none());
+        assert!(render_png(&a, 0, 1.0).unwrap() == render_png(&b, 0, 1.0).unwrap(), "Aussehen verändert");
+        let _ = (std::fs::remove_file(open_path), std::fs::remove_file(flat_path));
     }
 }
