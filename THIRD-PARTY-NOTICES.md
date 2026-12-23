@@ -25,7 +25,7 @@ Versionen in den Tabellen nur als Hauptversion (bei `0.x` die Minor-Stufe), dami
 
 ### MuPDF-Drittbibliotheken (in `mupdf-sys` 0.8.0 enthalten)
 
-Unter Windows/MSVC baut `mupdf-sys` per msbuild die komplette `libmupdf` samt `libthirdparty`; die Feature-Schalter steuern dort nur Defines: `FZ_ENABLE_XPS/SVG/CBZ/IMG/HTML/EPUB/JS/BROTLI/DOCX_OUTPUT = 0`. **An bleiben** FB2, MOBI, TXT und Office und damit die HTML-Engine (gumbo, Layout); Barcode bleibt ebenfalls an. Die Silbentrennung schaltet `.cargo/config.toml` ab (`_CL_ = /DFZ_ENABLE_HYPHEN#0`). Welche Bibliotheken der Linker tatsächlich übernimmt, zeigt `scripts/linkmap.mjs` (Workflow „MuPDF-Linkmap“); bis zu dessen Lauf sind alle gebauten aufgeführt. Nach Quellenlage (Lizenz-Audit #20) werden MuJS, brotli, extract, zxing-cpp und zint gebaut, aber nicht referenziert.
+Unter Windows/MSVC baut `mupdf-sys` per msbuild die komplette `libmupdf` samt `libthirdparty`; die Feature-Schalter steuern dort nur Defines: `FZ_ENABLE_XPS/SVG/CBZ/IMG/HTML/EPUB/JS/BROTLI/DOCX_OUTPUT = 0`. **An bleiben** FB2, MOBI, TXT und Office und damit die HTML-Engine (gumbo, Layout); Barcode bleibt ebenfalls an. Die Silbentrennung schaltet `.cargo/config.toml` ab (`_CL_ = /DFZ_ENABLE_HYPHEN#0`). Welche Bibliotheken der Linker tatsächlich übernimmt, zeigt `scripts/linkmap.mjs` (Workflow „MuPDF-Linkmap“). Stand des Laufs 43299318582 vom 2026-11-12 (`mupdf-sys` 0.8.0): **gelinkt** sind FreeType, gumbo-parser, HarfBuzz, jbig2dec, lcms2, Leptonica, libjpeg, MuJS (in der Map nur die Regex-Funktionen), OpenJPEG, Tesseract und zlib; **nicht gelinkt** ist zxing-cpp. Bei **brotli, extract und zint** ist die Auswertung mehrdeutig (gleichnamige Objektdateien); eine Nachprüfung der Symbole in derselben Map fand keine aus diesen drei Bibliotheken. Die Tabelle nennt weiterhin alle gebauten Bibliotheken, ihre Lizenztexte liegen dem Installer bei.
 
 | Bibliothek | Lizenz | Hinweis |
 |---|---|---|
@@ -38,12 +38,12 @@ Unter Windows/MSVC baut `mupdf-sys` per msbuild die komplette `libmupdf` samt `l
 | zlib | Zlib | Kompression |
 | Tesseract OCR | Apache-2.0 | Feature `tesseract` |
 | Leptonica | BSD-2-Clause | Feature `tesseract`; Lizenztext fehlt im Crate, von Upstream (DanBloomberg/leptonica) übernehmen |
-| zxing-cpp | Apache-2.0 | Barcode (`FZ_ENABLE_BARCODE` ist Default 1) |
-| zint (Backend) | BSD-3-Clause | Barcode |
-| extract (Artifex) | AGPL-3.0 | DOCX/ODT-Ausgabe, deaktiviert (`FZ_ENABLE_DOCX_OUTPUT=0`) |
+| zxing-cpp | Apache-2.0 | Barcode (`FZ_ENABLE_BARCODE` ist Default 1); nicht gelinkt |
+| zint (Backend) | BSD-3-Clause | Barcode; Linkmap mehrdeutig (siehe oben) |
+| extract (Artifex) | AGPL-3.0 | DOCX/ODT-Ausgabe, deaktiviert (`FZ_ENABLE_DOCX_OUTPUT=0`); Linkmap mehrdeutig (siehe oben) |
 | gumbo-parser | Apache-2.0 | HTML-Parser der HTML-Engine (für FB2/TXT/Office); unter MSVC gelinkt |
-| MuJS (Artifex) | ISC | JavaScript, deaktiviert (`FZ_ENABLE_JS=0`) |
-| brotli | MIT | deaktiviert (`FZ_ENABLE_BROTLI=0`) |
+| MuJS (Artifex) | ISC | JavaScript deaktiviert (`FZ_ENABLE_JS=0`); der Regex-Teil ist gelinkt |
+| brotli | MIT | deaktiviert (`FZ_ENABLE_BROTLI=0`); Linkmap mehrdeutig (siehe oben) |
 
 Silbentrennungsmuster (`resources/hyphen`, tex-hyphen; u. a. LPPL, LGPL, ein Muster ohne Lizenz) sind abgeschaltet: unter Linux/macOS mangels HTML-Engine, unter MSVC per `FZ_ENABLE_HYPHEN=0` aus `.cargo/config.toml` (ohne diesen Schalter landeten sie über die FB2/TXT/Office-Handler in der Binary; die Linkmap-Prüfung schlägt dann fehl). Die Schriften `han`, `droid`, `noto`, `sil` entfernt `mupdf-sys` aus dem Build.
 
@@ -76,7 +76,7 @@ Die App bettet Nimbus Sans/Roman/Mono PS vollständig in PDFs ein: als Ersatzsch
 
 ### Weitere ausgelieferte Rust-Crates (transitiv)
 
-Vollständige Liste mit exakten Versionen und Lizenztexten: `THIRD-PARTY-LICENSES/rust-crates.html` (bei jedem Build erzeugt); Stichtags-Inventar mit Kennzahlen: `docs/LIZENZ-AUDIT.md`, Anhang A (rund 220 Crates für `x86_64-pc-windows-msvc`, davon knapp 140 in der Binary gelinkt, der Rest nur Proc-Macros und deren Abhängigkeiten zur Compile-Zeit). Lizenzen dort: MIT OR Apache-2.0 (überwiegend), MIT, Apache-2.0 (`tao`), Unicode-3.0 (ICU4X: `icu_*`, `zerovec`, `yoke`, `tinystr`, … über `url`/`idna`), BSD-3-Clause (`alloc-no-stdlib`, `alloc-stdlib`), BSD-3-Clause AND MIT (`brotli`, `brotli-decompressor`), Zlib (`foldhash`), 0BSD/CC0-1.0/MIT-0/Unlicense als Wahlmöglichkeit, ISC.
+Vollständige Liste mit exakten Versionen und Lizenztexten: `THIRD-PARTY-LICENSES/rust-crates.html` (bei jedem Build erzeugt). Lizenzen: MIT OR Apache-2.0 (überwiegend), MIT, Apache-2.0 (`tao`), Unicode-3.0 (ICU4X: `icu_*`, `zerovec`, `yoke`, `tinystr`, … über `url`/`idna`), BSD-3-Clause (`alloc-no-stdlib`, `alloc-stdlib`), BSD-3-Clause AND MIT (`brotli`, `brotli-decompressor`), Zlib (`foldhash`), 0BSD/CC0-1.0/MIT-0/Unlicense als Wahlmöglichkeit, ISC.
 
 **MPL-2.0:** `option-ext` (über `dirs`, gelinkt) sowie `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` (über `tauri-utils`, nur zur Compile-Zeit in `tauri-codegen`/`tauri-macros`) stehen unter der Mozilla Public License 2.0. Ihr Quellcode ist unverändert auf https://crates.io erhältlich (jeweilige Version laut `src-tauri/Cargo.lock`).
 

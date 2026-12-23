@@ -47,4 +47,5 @@ The Tesseract language data (Apache-2.0) carries its license in the tessdata fol
 
 Eingecheckt sind nur LIESMICH.txt, leptonica-*, libjpeg-*, freetype-*, webview2-*, URW-*, mupdf-core-* und code-snippets-*
 (keine Quelle im Build).
-Bei einem Versionssprung dieser Bibliotheken die Texte am Upstream-Tag prüfen.
+Bei einem Versionssprung dieser Bibliotheken die Texte am Upstream-Tag prüfen. Für mupdf-sys und webview2-com-sys
+erzwingt das der Build (PINNED in scripts/licenses.mjs).
