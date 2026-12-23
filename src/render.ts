@@ -28,7 +28,7 @@ const stale = (e: Entry | undefined, scale: number, version: number) => !e || e.
 export function plan(views: View[], entries: Map<string, Entry>, l: Limits, room: boolean) {
   const coarse: Job[] = [], seen: Job[] = [], near: [number, Job][] = [], far: [number, Job][] = [], thumbs: [number, Job][] = [];
   const wanted = new Set<string>();
-  const range = (v: View) => {
+  const range = (v: View): [number, number] => {
     const n = v.shown ? l.near : l.far;
     return [Math.max(0, v.center - n), Math.min(v.sizes.length - 1, v.center + n)];
   };
@@ -43,7 +43,7 @@ export function plan(views: View[], entries: Map<string, Entry>, l: Limits, room
     for (let i = lo; i <= hi; i++) {
       const key = pageKey(v.doc, i), d = Math.abs(i - v.center), e = entries.get(key);
       wanted.add(key);
-      const scale = most.get(key)!;
+      const scale = most.get(key) ?? v.scale;
       if (!stale(e, scale, v.version)) continue;
       const job = { key, doc: v.doc, index: i, scale, version: v.version };
       if (v.shown && d <= SEEN) {
