@@ -80,3 +80,10 @@ test("Favorit ist sichtbar: Akzent schlägt die Grundfarbe, Stern gefüllt", asy
   expect(byLabel(T.unfav).className).toContain("text-accent!");
   expect(byLabel(T.unfav).className).toContain("fill-current");
 });
+
+test("Esc schließt „Zuletzt geöffnet“", async () => {
+  await click(byLabel(T.recent));
+  expect(byLabel(T.recent).getAttribute("aria-pressed")).toBe("true");
+  key(document.body, "Escape");
+  expect(byLabel(T.recent).getAttribute("aria-pressed")).toBe("false");
+});

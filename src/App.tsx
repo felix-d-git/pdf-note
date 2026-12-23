@@ -17,7 +17,7 @@ import {
   activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
 } from "./tabs";
 import { Tour, tourSeen } from "./tour";
-import { BTN as btn, Dialog, FIELD, IconBtn, NumField, on, pwProblem, Toast, useOutside } from "./ui";
+import { BTN as btn, Dialog, FIELD, IconBtn, NumField, on, pwProblem, Toast, useEscape, useFit, useOutside } from "./ui";
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** Sitzung einmal je Programmstart wiederherstellen (StrictMode führt Effekte doppelt aus); Öffnen wartet darauf */
@@ -43,6 +43,8 @@ export default function App() {
   useOutside(showSettings, (t) => !!settingsPop.current?.contains(t), () => setShowSettings(false));
   const [showRecent, setShowRecent] = useState(false);
   const [recent, setRecentState] = useState(loadRecent);
+  useEscape(showRecent, () => setShowRecent(false));
+  useFit(settingsPop, showSettings);
   const setRecent = (f: (r: Recent) => Recent) => setRecentState((r) => {
     const n = f(r);
     storeRecent(n);
