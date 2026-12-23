@@ -4,7 +4,7 @@ import { message, open as openDialog, save as saveDialog } from "@tauri-apps/plu
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import {
-  ArrowDown, ArrowUp, ArrowUpRight, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
+  ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, Maximize, MoveHorizontal, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
   FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, ListIndentDecrease,
   ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
   Rows3, Save, ScanText, Signature, Slash, Square, SquareX, Tags, Trash, Type, Undo2, X, ZoomIn, ZoomOut, type LucideIcon,
@@ -27,7 +27,7 @@ import { PageView, TAG_ICON, Thumb, type Cmd, type Hit, type NewField, type Orig
 import { afterShape, deviceTools, initTools, loadPalettes, loadSign, nthPen, pickColor, pickTool, SHAPE_TOOLS, storePalettes, storeSign, type Settings, type Sign, type Tool } from "./settings";
 import { SignPad } from "./SignPad";
 import { PenBar } from "./PenBar";
-import { anchorShift, wheelFactor } from "./zoom";
+import { anchorShift, clampZoom, fitZoom, parseZoom, wheelFactor } from "./zoom";
 import { formulas, type Formula } from "./math";
 import { MdEditor } from "./MdEditor";
 import { setView } from "./render";
@@ -40,7 +40,6 @@ export const PageState = z.object({
 const WHEEL_MS = 150;
 /** Seiten-Zwischenablage liegt im Backend (für alle Tabs); hier nur, ob etwas drin ist */
 let pageClip = false;
-const clampZoom = (z: number) => Math.min(6, Math.max(0.2, z));
 const SearchHit = z.object({ page: z.number().int(), rect: z.array(z.number()).length(4) });
 type SearchHit = z.infer<typeof SearchHit>;
 const NO_HITS: Hit[] = [];
@@ -598,6 +597,14 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     zoomAnchor(b.left + b.width / 2, b.top + b.height / 2)(nz);
   }
 
+  /** „Seitenbreite" (breiteste Seite) bzw. „Ganze Seite" (aktuelle) — gemessen am eigenen Bereich, im Split also an der Hälfte */
+  function fit(whole: boolean) {
+    const el = scroller.current, page = sizes[current];
+    if (!el?.clientWidth || !page) return;
+    applyZoom(fitZoom([el.clientWidth, el.clientHeight], whole ? page : [Math.max(...sizes.map(([w]) => w)), page[1]], whole));
+    if (whole) goTo(current);
+  }
+
   /** Zur Seite springen; mit `y` (pt) die Stelle ins obere Drittel holen. */
   function goTo(i: number, y?: number) {
     const el = scroller.current, pg = el?.querySelector(`[data-page="${i}"]`);
@@ -633,6 +640,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     setFind({ ...find, at });
     if (h) goTo(h.page, h.rect[1]);
   }
+  /** Enter/Pfeilknöpfe: geänderter Begriff sucht zuerst, sonst zum nächsten/vorigen Treffer */
+  const seek = (d: number) => {
+    if (!find) return;
+    if (find.done !== find.q || find.v !== version) void search(find.q);
+    else step(d);
+  };
   // Treffer passen nach Seitenoperation/Undo nicht mehr → ausblenden; nach Objekt-Änderungen bleiben sie stehen (ponytail)
   const hits = find && find.v === version ? find.hits : [];
 
@@ -871,8 +884,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   // Beim Öffnen auf Seitenbreite zoomen (wiederhergestellte Sitzung behält ihren Zoom)
   useLayoutEffect(() => {
     if (start) return;
-    const width = (scroller.current?.clientWidth || 800) - 48;
-    setZoom(clampZoom(width / Math.max(...init.sizes.map(([w]) => w))));
+    setZoom(fitZoom([scroller.current?.clientWidth || 800, 0], [Math.max(...init.sizes.map(([w]) => w)), 1]));
   }, [init, start]);
 
   // Versteckt verliert das Element seine Scroll-Position → beim Wiederanzeigen zurücksetzen
@@ -923,6 +935,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         }],
         [KEYS.zoomIn, () => applyZoom(zoom * 1.2)],
         [KEYS.zoomOut, () => applyZoom(zoom / 1.2)],
+        [KEYS.fitWidth, () => fit(false)],
         [KEYS.search, () => {
           setFind((f) => f ?? { q: "", done: null, hits: [], at: -1, v: version });
           requestAnimationFrame(() => findInput.current?.select());
@@ -985,7 +998,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   // Strg+Mausrad und Touchpad-Pinch (Wheel + ctrlKey) zoomen um den Zeiger (nicht-passiv, sonst zoomt WebView2 die ganze Oberfläche).
   // Vorschau per CSS-Transform; Neu-Rendern (setZoom) erst nach WHEEL_MS Ruhe. Ohne Strg scrollt der Container selbst (deltaX + deltaY).
   const content = useRef<HTMLDivElement>(null);
-  const pct = useRef<HTMLSpanElement>(null);
+  const pct = useRef<HTMLInputElement>(null);
   const wz = useRef<{ z0: number; z: number; cx: number; cy: number; commit: (nz: number) => void; timer: number }>(null);
   useEffect(() => {
     const el = scroller.current;
@@ -999,8 +1012,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         cx: el.scrollLeft + e.clientX - b.left, cy: el.scrollTop + e.clientY - b.top, timer: 0,
       };
       w.z = clampZoom(w.z * wheelFactor(e.deltaY, e.deltaMode));
-      // Prozentanzeige läuft live mit (ohne Re-Render; nur den Textknoten, den React selbst hält), React setzt sie beim Übernehmen wieder selbst
-      if (pct.current?.firstChild) pct.current.firstChild.nodeValue = `${Math.round(w.z * 100)} %`;
+      // Prozentanzeige läuft live mit (ohne Re-Render); beim Übernehmen baut React das Feld neu (key)
+      if (pct.current) pct.current.value = `${Math.round(w.z * 100)} %`;
       if (content.current) {
         content.current.style.transformOrigin = `${w.cx}px ${w.cy}px`;
         content.current.style.transform = `scale(${w.z / w.z0})`;
@@ -1232,7 +1245,32 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <IconBtn icon={ScanText} label={T.ocr} onClick={() => void pageOp({ op: "ocr" }, (its) => its)} />
         {sep}
         <IconBtn icon={ZoomOut} label={T.zoomOut} keys={KEYS.zoomOut} onClick={() => applyZoom(zoom / 1.2)} />
-        <span ref={pct} className="w-12 text-center font-mono text-xs text-ink-2">{`${Math.round(zoom * 100)} %`}</span>
+        {/* Enter übernimmt, Esc/Verlassen verwirft; `key` setzt den angezeigten Wert bei jedem Zoomwechsel neu */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const z = parseZoom(pct.current?.value ?? "");
+            pct.current?.blur();
+            if (z !== null) applyZoom(z);
+          }}
+        >
+          <input
+            key={zoom}
+            ref={pct}
+            defaultValue={`${Math.round(zoom * 100)} %`}
+            inputMode="decimal"
+            aria-label={T.zoomValue}
+            title={T.zoomValue}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={(e) => (e.currentTarget.value = e.currentTarget.defaultValue)}
+            onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+            className="w-14 rounded-xs border border-line bg-sunken px-1 py-0.5 text-center font-mono text-xs text-ink"
+          />
+        </form>
+        <Menu icon={ChevronDown} label={T.zoomMenu}>
+          <MenuItem icon={MoveHorizontal} label={T.fitWidth} keys={KEYS.fitWidth} onClick={() => fit(false)} />
+          <MenuItem icon={Maximize} label={T.fitPage} onClick={() => fit(true)} />
+        </Menu>
         <IconBtn icon={ZoomIn} label={T.zoomIn} keys={KEYS.zoomIn} onClick={() => applyZoom(zoom * 1.2)} />
         <form
           className="flex items-center gap-1 text-sm text-ink-2"
@@ -1259,8 +1297,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
             className="flex items-center gap-1 text-sm text-ink-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (find.done !== find.q || find.v !== version) void search(find.q);
-              else step(1);
+              seek(1);
             }}
           >
             <input
@@ -1272,7 +1309,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                 if (e.key === "Escape") setFind(null);
                 else if (e.key === "Enter" && e.shiftKey) {
                   e.preventDefault();
-                  step(-1);
+                  seek(-1);
                 }
               }}
               placeholder={`${T.search} …`}
@@ -1281,6 +1318,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               className="w-40 rounded-xs border border-line bg-sunken px-1.5 py-0.5 text-xs text-ink"
             />
             <span className="w-14 font-mono text-xs">{find.done === null ? "" : `${find.at + 1}/${hits.length}`}</span>
+            <IconBtn icon={ChevronUp} label={T.searchPrev} keys="Umschalt+Enter" onClick={() => seek(-1)} />
+            <IconBtn icon={ChevronDown} label={T.searchNext} keys="Enter" onClick={() => seek(1)} />
             <IconBtn icon={X} label={T.searchClose} keys={KEYS.escape} onClick={() => setFind(null)} />
           </form>
         )}
