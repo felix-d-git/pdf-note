@@ -154,7 +154,9 @@ export default function App() {
     let password: string | null = null;
     for (;;) {
       try {
-        return { id, snap: toSnap(PageState.parse(await invoke("open_pdf", { id, path: p, password }))) };
+        const snap = toSnap(PageState.parse(await invoke("open_pdf", { id, path: p, password })));
+        // das Backend fragt nur bei geschützten Dateien nach einem Passwort
+        return { id, snap: { ...snap, encrypted: password !== null } };
       } catch (e) {
         if (String(e) !== "PASSWORT_NOETIG" && String(e) !== "PASSWORT_FALSCH") throw e;
         password = await askPassword(fileName(p), String(e) === "PASSWORT_FALSCH");

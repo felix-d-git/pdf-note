@@ -36,8 +36,8 @@ const key = (k: string, ctrlKey = false) => act(() => void window.dispatchEvent(
 let root: Root;
 let host: HTMLDivElement;
 const apis = new Map<string, DocApi>();
-const mount = (items: Item[] = []) => {
-  const init: Snap = { items, rev: 0, sizes: [[600, 800]] };
+const mount = (items: Item[] = [], encrypted = false) => {
+  const init: Snap = { items, rev: 0, sizes: [[600, 800]], encrypted };
   root = createRoot(host);
   act(() => root.render(<DocView id={1} view="1" path="a.pdf" init={init} visible active marked={false} settings={DEFAULT_SETTINGS} style={{}}
     apis={apis} sideOpen={false} onSide={() => {}} onDirty={() => {}} onFocus={() => {}} />));
@@ -158,4 +158,15 @@ test("#101 zu hohe Seitenzahl meldet die Seitenzahl des Dokuments", () => {
   });
   act(() => input.form?.requestSubmit());
   expect(host.textContent).toContain(T.pageTooHigh(1));
+});
+
+test("#77 geschütztes Original: Verschlüsseln vorbelegt, Passwort leer, Abschalten warnt", () => {
+  mount([], true);
+  press(T.saveAs);
+  const lock = () => host.querySelector(`button[aria-label="${T.encrypt}"]`) as HTMLButtonElement;
+  expect(lock().getAttribute("aria-pressed")).toBe("true");
+  expect([...host.querySelectorAll<HTMLInputElement>('input[type="password"]')].map((i) => i.value)).toEqual(["", ""]);
+  expect(host.textContent).not.toContain(T.plainCopy);
+  act(() => lock().click());
+  expect(host.textContent).toContain(T.plainCopy);
 });

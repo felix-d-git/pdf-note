@@ -49,7 +49,11 @@ const PALM_PX = 40; // breitere Berührung = Handballen
 const A4: [number, number] = [595, 842];
 
 /** Ein Stand für Undo/Redo: Objekte + Seitenstand im Backend (rev) + Seitengrößen. */
-export interface Snap { items: Item[]; rev: number; sizes: [number, number][] }
+export interface Snap {
+  items: Item[]; rev: number; sizes: [number, number][];
+  /** Original beim Öffnen passwortgeschützt (nur das Merkmal, nie das Passwort) */
+  encrypted?: boolean;
+}
 interface History { list: Snap[]; at: number }
 interface DocState { hist: History; saved: Snap; version: number; q: Queue }
 const top = (h: History) => h.list[h.at] ?? EMPTY;
@@ -334,6 +338,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     await idle(q);
     return q.fails !== fails ? null : unsaved() || mdChanged();
   }
+
+  /** Geschütztes Original: Verschlüsseln vorbelegt, das Passwort wird neu eingegeben */
+  const openSaveAs = () => setSaveDlg({ flat: false, encrypt: !!init.encrypted, pw: "", pw2: "" });
 
   /** Speichern unter: neue Datei, optional eingebrannt und/oder mit Passwort. Weitergearbeitet wird an der offenen PDF. */
   async function saveAs() {
@@ -928,7 +935,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       const nudge = (dx: number, dy: number, n: number) => () =>
         edit((all) => all.map((it) => it.page === selection.page && selIds.includes(it.id) ? moveItem(it, dx * n, dy * n) : it));
       const act = keyMap([
-        [KEYS.saveAs, () => setSaveDlg({ flat: false, encrypt: false, pw: "", pw2: "" })],
+        [KEYS.saveAs, openSaveAs],
         [KEYS.undo, () => void travel(-1)],
         [KEYS.redo, () => void travel(1)],
         [KEYS.selectAll, () => {
@@ -1149,7 +1156,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       <div className="flex flex-wrap items-center gap-1 border-b border-line bg-surface px-3 py-1.5">
         <IconBtn icon={sideOpen ? PanelLeftClose : PanelLeftOpen} label={T.sidebar} onClick={onSide} aria-pressed={sideOpen} />
         <IconBtn icon={Save} label={T.save} keys={KEYS.save} onClick={() => void save().catch(() => {})} disabled={!dirty} />
-        <IconBtn icon={FileOutput} label={T.saveAs} keys={KEYS.saveAs} onClick={() => setSaveDlg({ flat: false, encrypt: false, pw: "", pw2: "" })} />
+        <IconBtn icon={FileOutput} label={T.saveAs} keys={KEYS.saveAs} onClick={openSaveAs} />
         {sep}
         <IconBtn icon={Undo2} label={T.undo} keys={KEYS.undo} onClick={() => void travel(-1)} disabled={hist.at === 0} />
         <IconBtn icon={Redo2} label={T.redo} keys={KEYS.redo} onClick={() => void travel(1)} disabled={hist.at >= hist.list.length - 1} />
@@ -1508,6 +1515,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               <IconBtn icon={Lock} label={T.encrypt} aria-pressed={saveDlg.encrypt} className={btn + on(saveDlg.encrypt)}
                 onClick={() => setSaveDlg({ ...saveDlg, encrypt: !saveDlg.encrypt, error: undefined })} />
             </div>
+            {init.encrypted && !saveDlg.encrypt && <div role="alert" className="font-semibold text-red-400">{T.plainCopy}</div>}
             {saveDlg.encrypt && <>
               <input type="password" autoFocus aria-label={T.password} placeholder={T.password} className={FIELD} value={saveDlg.pw}
                 onChange={(e) => setSaveDlg({ ...saveDlg, pw: e.target.value, error: undefined })} />
