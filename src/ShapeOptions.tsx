@@ -29,7 +29,7 @@ export function ShapeOptions({ tool, o, set }: { tool: Tool; o: ShapeOpts; set: 
     );
   }
   const check = (k: "square" | "circle", label: string) => (
-    <label className="flex items-center gap-2">
+    <label className="flex min-h-6 items-center gap-2">
       <input type="checkbox" checked={o[k]} onChange={(e) => set({ ...o, [k]: e.target.checked })} />
       {label}
     </label>
