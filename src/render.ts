@@ -28,16 +28,26 @@ const stale = (e: Entry | undefined, scale: number, version: number) => !e || e.
 export function plan(views: View[], entries: Map<string, Entry>, l: Limits, room: boolean) {
   const coarse: Job[] = [], seen: Job[] = [], near: [number, Job][] = [], far: [number, Job][] = [], thumbs: [number, Job][] = [];
   const wanted = new Set<string>();
-  for (const v of views) {
+  const range = (v: View) => {
     const n = v.shown ? l.near : l.far;
-    const lo = Math.max(0, v.center - n), hi = Math.min(v.sizes.length - 1, v.center + n);
+    return [Math.max(0, v.center - n), Math.min(v.sizes.length - 1, v.center + n)];
+  };
+  // Der Cache hat je Seite nur ein Bild: bei zwei Ansichten (Split, selbes Dokument) zählt der größte Maßstab, sonst überschreiben sie sich endlos
+  const most = new Map<string, number>();
+  for (const v of views) {
+    const [lo, hi] = range(v);
+    for (let i = lo; i <= hi; i++) most.set(pageKey(v.doc, i), Math.max(v.scale, most.get(pageKey(v.doc, i)) ?? 0));
+  }
+  for (const v of views) {
+    const [lo, hi] = range(v);
     for (let i = lo; i <= hi; i++) {
       const key = pageKey(v.doc, i), d = Math.abs(i - v.center), e = entries.get(key);
       wanted.add(key);
-      if (!stale(e, v.scale, v.version)) continue;
-      const job = { key, doc: v.doc, index: i, scale: v.scale, version: v.version };
+      const scale = most.get(key)!;
+      if (!stale(e, scale, v.version)) continue;
+      const job = { key, doc: v.doc, index: i, scale, version: v.version };
       if (v.shown && d <= SEEN) {
-        if (!e) coarse.push({ ...job, scale: v.scale * COARSE });
+        if (!e) coarse.push({ ...job, scale: scale * COARSE });
         seen.push(job);
       } else (v.shown ? near : far).push([d, job]);
     }
