@@ -5,7 +5,7 @@ import { T } from "./i18n";
 import { DEFAULT_PENS, type Pen, type Rgb } from "./ink";
 import { QUICK } from "./keys";
 import { movePen } from "./settings";
-import { BTN as btn, Dialog, IconBtn, on, useOutside } from "./ui";
+import { BTN as btn, Dialog, IconBtn, on, useFit, useOutside } from "./ui";
 
 const rgb = (c: Rgb) => `rgb(${c.map((v) => v * 255).join(",")})`;
 const max = (k: Pen["kind"]) => (k === "marker" ? 40 : 20);
@@ -48,7 +48,7 @@ function PenForm({ pen, onChange }: { pen: Pen; onChange: (p: Pen) => void }) {
       <ColorPicker value={pen.color} onPreview={() => {}} onCommit={(c) => c && onChange({ ...pen, color: c })} />
       <label className="flex flex-col gap-1 text-sm text-ink-2">
         {T.size} <span className="font-mono text-xs text-ink">{size.toFixed(1)}</span>
-        <input type="range" aria-label={T.size} className="accent-accent" min={0.5} max={max(pen.kind)} step={0.1} value={size}
+        <input type="range" aria-label={T.size} className="h-6 accent-accent" min={0.5} max={max(pen.kind)} step={0.1} value={size}
           onChange={(e) => setSize(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} />
       </label>
       <svg width="100%" height="44" viewBox="0 0 200 44" aria-hidden className="rounded-xs bg-white">
@@ -72,7 +72,8 @@ export function PenBar({ pens, auto, act, onPick, onEdit, onPens }: {
   const [add, setAdd] = useState<Pen>();
   const drag = useRef<number>(undefined);
   const pop = useRef<HTMLDivElement>(null);
-  // Klick daneben schließt ohne Änderung
+  useFit(pop, open);
+  // Klick daneben bzw. Esc schließt ohne Änderung
   useOutside(open !== undefined, (t) => !!pop.current?.contains(t), () => setOpen(undefined));
   const edit = (i: number, next: Pen | null) => {
     const old = pens[i];
