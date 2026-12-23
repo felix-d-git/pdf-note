@@ -519,7 +519,7 @@ export default function App() {
         <IconBtn icon={Gear} label={T.settings} className={btn + on(showSettings)} aria-pressed={showSettings} onClick={() => setShowSettings((s) => !s)} />
         <IconBtn icon={CircleHelp} label={T.help} keys={KEYS.help} className={btn + on(help)} aria-pressed={help} onClick={() => setHelp(true)} />
         {missing.length > 0 && (
-          <IconBtn icon={FileWarning} label={T.missing(missing.join(", "))} className={btn + " text-accent"} onClick={() => setMissing([])} />
+          <IconBtn icon={FileWarning} label={T.missing(missing.join(", "))} className={btn + " text-accent!"} onClick={() => setMissing([])} />
         )}
         {showRecent && (
           <div className="absolute top-full left-3 z-10 mt-1 w-96 rounded-sm border border-line bg-raised p-2 text-sm text-ink-2 shadow-raised">
@@ -660,7 +660,7 @@ function RecentList({ r, onOpen, onFav }: { r: Recent; onOpen: (p: string) => vo
         const fav = r.fav.some((f) => samePath(f, p));
         return (
           <li key={p} className="flex items-center gap-1">
-            <IconBtn icon={Star} label={fav ? T.unfav : T.fav} aria-pressed={fav} className={btn + (fav ? " text-accent" : "")} onClick={() => onFav(p)} />
+            <IconBtn icon={Star} label={fav ? T.unfav : T.fav} aria-pressed={fav} className={btn + (fav ? " text-accent! [&_svg]:fill-current" : "")} onClick={() => onFav(p)} />
             <button type="button" title={p} className="min-w-0 flex-1 truncate rounded-xs px-2 py-1 text-left text-ink hover:bg-sunken" onClick={() => onOpen(p)}>
               {fileName(p)}
             </button>

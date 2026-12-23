@@ -72,3 +72,11 @@ test("Tabs: Rolle, Auswahl, Pfeiltasten, benanntes Schließen, Mittelklick", asy
   await settle();
   expect(state()).toEqual(["a.pdf true 0"]);
 });
+
+test("Favorit ist sichtbar: Akzent schlägt die Grundfarbe, Stern gefüllt", async () => {
+  await openFile("C:\\x\\a.pdf");
+  await click(byLabel(T.recent));
+  await click(byLabel(T.fav));
+  expect(byLabel(T.unfav).className).toContain("text-accent!");
+  expect(byLabel(T.unfav).className).toContain("fill-current");
+});
