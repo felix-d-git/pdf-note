@@ -280,7 +280,7 @@ test("Handschrift: Speichern (Rust rundet auf 0,01) → Neu-Öffnen erhält die 
     expect(hausdorff(flatten(back.points), flatten(points))).toBeLessThan(0.05);
     expect(savedWidth(back)).toBeCloseTo(savedWidth(st), 2);
   }
-});
+}, 30_000); // Hausdorff-Vergleich dauert unter paralleler Last > 5 s
 
 test("Form-Erkennung: Linie, Pfeil, Dreieck, Rechteck, Kreis, Ellipse aus wackligen Freihand-Zügen", () => {
   // Zug durch Eckpunkte, 20 Zwischenpunkte je Kante, leichtes Zittern (±0,8 pt)
