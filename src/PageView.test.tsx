@@ -4,6 +4,7 @@ import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { box, curve, DEFAULT_PRESET, makeSpace, PARA0, savedWidth, SHAPE_OPTS, type Item, type Layer, type Preset, type ShapeOpts } from "./ink";
+import { T } from "./i18n";
 import { dragRect, PageView, type NewField, type OrigEdit, type ParaMove } from "./PageView";
 import { DEFAULT_SETTINGS, type Settings, type Tool } from "./settings";
 
@@ -55,7 +56,7 @@ const removed: number[][] = [];
 const cuts: Map<number, Item[]>[] = [];
 
 /** `pen` = Werkzeug des Stifts (Automatik), sonst gilt `start` für alle Geräte */
-function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS, version = 0, onLost }: { version?: number; onLost?: (t: string) => void; start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
+function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS, version = 0, onLost, onNotice }: { onNotice?: (m: string) => void; version?: number; onLost?: (t: string) => void; start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
   const [items, setItems] = useState<Item[]>(init);
   const [layer, setLayer] = useState<Layer>(layer0);
   const [tool, st] = useState(start);
@@ -63,7 +64,7 @@ function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEF
   useEffect(() => void Object.assign(ui, { added: items, setTool: st, setLayer, selected, layer }), [items, selected, layer]);
   return (
     <PageView
-      doc={1} index={0} size={[600, 800]} zoom={1} version={version} onLost={onLost} items={items} selected={selected} tool={tool} penTool={pen ?? tool} typers={new Map()}
+      doc={1} index={0} size={[600, 800]} zoom={1} version={version} onLost={onLost} onNotice={onNotice} items={items} selected={selected} tool={tool} penTool={pen ?? tool} typers={new Map()}
       preset={preset} marker={DEFAULT_PRESET} textSize={14} settings={settings}
       onAdd={(it, raw) => (lastAdd.push(it), raws.push(raw), setItems((xs) => [...xs, it]))}
       onShape={(it) => (shapes.push(it), setItems((xs) => [...xs, it]), setSel([it.id]))} onRemove={(ids) => void removed.push(ids)}
@@ -883,4 +884,18 @@ test("#85 Absatz-Editor, den ein neuer Seitenstand schließt, gibt den getippten
   });
   render(1);
   expect(lost).toEqual(["neu getippt"]);
+});
+
+test("#101 Radierer auf Objekt anderer Ebene nennt die Ebene, einmal je Geste", () => {
+  const notes: string[] = [];
+  root = createRoot(host);
+  act(() => root.render(<Page start="eraser" layer={3} init={[obj(1, "rect", 100, 100, 200, 200)]} onNotice={(m) => notes.push(m)} />));
+  const page = host.querySelector("[data-page]") as HTMLDivElement;
+  fire(page, "pointerdown", 100, 100);
+  fire(page, "pointermove", 100, 150);
+  fire(page, "pointermove", 100, 180);
+  expect(notes).toEqual([]);
+  fire(page, "pointerup", 100, 180, 0);
+  expect(notes).toEqual([T.otherLayer(2)]);
+  expect(removed).toEqual([]);
 });

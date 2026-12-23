@@ -87,7 +87,7 @@ type Gesture =
   | { t: "draw"; item: Item; hold: { x: number; y: number; timer: number; shape: ShapeKind | null; raw: Item | null; base: InkPoint[] | null } | null }
   | { t: "shape"; item: Item }
   /** `cut` (Teil-Radierer): Original-id → Restteile ([] = ganz weg); `at` = letzte Radierer-Position */
-  | { t: "erase"; ids: Set<number>; l: Layer; pen: boolean; cut: Map<number, Item[]> | null; at: [number, number] }
+  | { t: "erase"; ids: Set<number>; l: Layer; pen: boolean; cut: Map<number, Item[]> | null; at: [number, number]; path: [number, number][] }
   /** `fresh`: kein Editor war offen → Klick ohne Ziehen setzt Cursor (neues Textfeld/Absatz bearbeiten) */
   | { t: "lasso"; poly: [number, number][]; rect: boolean; fresh: boolean; add: number[] | null; l: Layer }
   | { t: "tsel"; a: Pos; b: Pos; x: number; y: number; moved: boolean; fresh: boolean }
@@ -235,6 +235,8 @@ export interface PageProps {
   onRedact: (r: [number, number, number, number] | null) => void;
   /** Unterschrift/Initialen per Klick an (x, y) platzieren */
   onSign: (kind: "sign" | "initials", x: number, y: number) => void;
+  /** Kurzer Hinweis, warum eine Geste nichts bewirkt hat */
+  onNotice?: (msg: string) => void;
 }
 
 /** PDF-Absätze (Indizes wie `text_paragraphs`) um dx/dy verschieben bzw. löschen – gemeinsam mit Original-Objekten ein Schritt */
@@ -529,6 +531,7 @@ export function PageView(p: PageProps) {
     c.at = [x, y];
     for (let k = 1; k <= n; k++) {
       const ex = x0 + ((x - x0) * k) / n, ey = y0 + ((y - y0) * k) / n;
+      c.path.push([ex, ey]);
       for (const it of items) {
         if (layerOf(it) !== c.l || c.ids.has(it.id)) continue;
         // Stift-Radierer: nur Striche und Hervorhebungen; Textfelder, Formen, Bilder nur per Auswahl
@@ -641,7 +644,7 @@ export function PageView(p: PageProps) {
     // Stift zeichnet, markiert, radiert und wählt nur auf Ebene 3 – unabhängig von der gewählten Ebene
     const pen3 = e.pointerType === "pen" && (t === "pen" || t === "marker" || t === "eraser" || t === "lasso");
     const lt = pen3 ? 3 : targetLayer(t, p.layer);
-    if (lt && p.locked?.(lt)) return;
+    if (lt && p.locked?.(lt)) return p.onNotice?.(T.layerIsLocked(lt));
     setMenu(undefined);
     setGhost(undefined);
     // Auswahl einer anderen Ebene fasst der Stift nicht an (onLayer hebt sie auf)
@@ -750,7 +753,7 @@ export function PageView(p: PageProps) {
       g.current = { t: "draw", item, hold: { x, y, timer: 0, shape: null, raw: null, base: null } };
       armHold(x, y);
     } else if (t === "eraser") {
-      g.current = { t: "erase", ids: new Set(), l: L === 1 ? 3 : L, pen: pen3, cut: p.opts.partial ? new Map() : null, at: [x, y] };
+      g.current = { t: "erase", ids: new Set(), l: L === 1 ? 3 : L, pen: pen3, cut: p.opts.partial ? new Map() : null, at: [x, y], path: [] };
       eraseAt(x, y);
       redraw();
     } else if (t === "lasso") {
@@ -896,6 +899,11 @@ export function PageView(p: PageProps) {
       case "erase":
         if (c.cut?.size) p.onCut(c.cut);
         else if (c.ids.size) p.onRemove([...c.ids]);
+        else {
+          // nichts getroffen: erst jetzt (nicht je Bewegung) nachsehen, ob dort etwas auf einer anderen Ebene liegt
+          const other = items.findLast((it) => layerOf(it) !== c.l && c.path.some(([x, y]) => hitTest(it, x, y, ERASER_PX / zoom)));
+          if (other) p.onNotice?.(T.otherLayer(layerOf(other)));
+        }
         break;
       case "lasso": {
         const [x0, y0] = c.poly[0] ?? [0, 0];

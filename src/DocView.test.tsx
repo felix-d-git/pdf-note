@@ -123,3 +123,39 @@ test("#86 geänderter Markdown-Editor zählt beim Schließen als ungespeichert",
   });
   expect(await apis.get("1")?.leave()).toBe(true);
 });
+
+const press = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`)?.click());
+
+test("#101 Schwärzen-Modus ist sichtbar, Esc beendet ihn", () => {
+  mount();
+  press(T.redact);
+  expect(host.textContent).toContain(T.redactHint);
+  key("Escape");
+  expect(host.textContent).not.toContain(T.redactHint);
+});
+
+test("#101 nach dem Platzieren der Unterschrift gilt wieder das vorige Werkzeug", async () => {
+  vi.stubGlobal("Image", class { naturalWidth = 10; naturalHeight = 10; decode = () => Promise.resolve(); });
+  localStorage.setItem("pdfnote.sign", JSON.stringify({ sign: "AAAA" }));
+  mount();
+  key("r");
+  key("Escape");
+  key("p");
+  press(T.sign);
+  expect(page.p.tool).toBe("sign");
+  act(() => page.p.onSign("sign", 50, 50));
+  await tick();
+  expect(page.p.items).toHaveLength(1);
+  expect(page.p.tool).toBe("pen");
+});
+
+test("#101 zu hohe Seitenzahl meldet die Seitenzahl des Dokuments", () => {
+  mount();
+  const input = host.querySelector<HTMLInputElement>(`input[aria-label="${T.page}"]`) as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "99");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => input.form?.requestSubmit());
+  expect(host.textContent).toContain(T.pageTooHigh(1));
+});

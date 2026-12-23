@@ -4,7 +4,7 @@ import { message, open as openDialog, save as saveDialog } from "@tauri-apps/plu
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import {
-  ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, Maximize, MoveHorizontal, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
+  ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, LoaderCircle, Maximize, MoveHorizontal, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
   FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, ListIndentDecrease,
   ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
   Rows3, Save, ScanText, Signature, Slash, Square, SquareX, Tags, Trash, Type, Undo2, X, ZoomIn, ZoomOut, type LucideIcon,
@@ -78,6 +78,11 @@ const LAYER_EDGE: Record<Layer, string> = { 1: "var(--ink-3)", 2: "var(--accent-
 const SHAPES: [Item["kind"], LucideIcon, string][] = [
   ["rect", Square, T.rect], ["ellipse", Circle, T.ellipse], ["line", Slash, T.line], ["arrow", ArrowUpRight, T.arrow], ["axes", Axis3d, T.axes], ["solid", Box, T.solid],
 ];
+/** Einmal-Modi ohne eigenes Symbol in der Leiste: solange aktiv, markierte Schaltfläche + Hinweis */
+const MODES: Partial<Record<Tool, [LucideIcon, string, string]>> = {
+  redact: [SquareX, T.redact, T.redactHint], space: [BetweenHorizontalStart, T.space, T.spaceHint],
+  sign: [Signature, T.sign, T.signPlace], initials: [Type, T.initials, T.signPlace],
+};
 const PAGE_KINDS: [string, LucideIcon, string][] = [["blank", File, T.blank], ["lined", Rows3, T.lined], ["grid", Grid3x3, T.squared], ["dots", Grip, T.dots]];
 
 const inField = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
@@ -203,6 +208,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   /** Adresse, die nach Rückfrage im Standard-Browser geöffnet wird */
   const [openUrl, setOpenUrl] = useState<string>();
   const [saveDlg, setSaveDlg] = useState<{ flat: boolean; encrypt: boolean; pw: string; pw2: string; error?: string }>();
+  /** OCR läuft (ponytail: nur Laufanzeige; Seitenfortschritt und Abbrechen, sobald das Backend ihn liefert) */
+  const [ocr, setOcr] = useState(false);
   const first = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   const thumbNav = useRef<HTMLElement>(null);
@@ -650,7 +657,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   const hits = find && find.v === version ? find.hits : [];
 
   /** Neue Objekte hinzufügen, auswählen, Lasso auf ihrer Ebene aktiv → gleich verschiebbar. */
-  function place(all: Item[]) {
+  function place(all: Item[], keepTool = false) {
     // Ebenen-Sperre: nichts in gesperrte Ebenen einfügen
     const added = all.filter((it) => !locks.includes(layerOf(it)));
     const [first] = added;
@@ -660,7 +667,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     switchLayer(layerOf(first));
     // Auswahl nur innerhalb einer Ebene (eingefügte Objekte können gemischt sein)
     setSelection({ page, ids: added.filter((it) => layerOf(it) === layerOf(first)).map((it) => it.id) });
-    setTool("lasso");
+    if (!keepTool) setTool("lasso");
   }
 
   /** Mitte des sichtbaren Teils der aktuellen Seite in pt. */
@@ -708,7 +715,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     const img = new Image();
     img.src = `data:image/png;base64,${b64}`;
     await img.decode();
-    place([imageItem(page, b64, img.naturalWidth, img.naturalHeight, x, y, kind === "sign" ? 150 : 50)]);
+    place([imageItem(page, b64, img.naturalWidth, img.naturalHeight, x, y, kind === "sign" ? 150 : 50)], true); // zurück zum vorigen Werkzeug (`onSign`)
   }
 
   /** ohne `at` mittig in der Ansicht, mit `at` linke obere Ecke dort */
@@ -942,6 +949,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         }],
         [KEYS.del, () => (tsel.length && document.activeElement?.closest("[data-thumb]") ? deletePages(tsel) : removeSel())],
         [KEYS.escape, () => {
+          if (mode) leaveMode();
           setLinkFrom(undefined);
           setTools((s) => ({ ...s, locked: false, mouse: settings.auto ? "lasso" : s.mouse }));
           clearSel();
@@ -1113,6 +1121,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   };
 
   const sep = <span className="mx-1 h-5 w-px bg-line" />;
+  const mode = MODES[tool];
+  const leaveMode = () => setTools((s) => afterShape({ ...s, locked: false }));
   const mk = tool === "marker";
   const pick = mk ? marker : preset;
   const setPick = mk ? setMarker : setPreset;
@@ -1242,7 +1252,15 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <IconBtn icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
         <IconBtn icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), "Bild", ["png", "jpg", "jpeg"])} />
         <IconBtn icon={RotateCw} label={T.rotate} keys={KEYS.rotate} onClick={rotate} />
-        <IconBtn icon={ScanText} label={T.ocr} onClick={() => void pageOp({ op: "ocr" }, (its) => its)} />
+        <IconBtn icon={ScanText} label={T.ocr} disabled={ocr} onClick={() => {
+          setOcr(true);
+          void pageOp({ op: "ocr" }, (its) => its).finally(() => setOcr(false));
+        }} />
+        {ocr && (
+          <span role="status" className="flex items-center gap-1 text-sm text-accent">
+            <LoaderCircle size={14} aria-hidden className="animate-spin" />{T.ocrRunning}
+          </span>
+        )}
         {sep}
         <IconBtn icon={ZoomOut} label={T.zoomOut} keys={KEYS.zoomOut} onClick={() => applyZoom(zoom / 1.2)} />
         {/* Enter übernimmt, Esc/Verlassen verwirft; `key` setzt den angezeigten Wert bei jedem Zoomwechsel neu */}
@@ -1277,7 +1295,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
           onSubmit={(e) => {
             e.preventDefault();
             const n = Number(jump);
-            if (n >= 1 && n <= sizes.length) goTo(n - 1);
+            if (n >= 1 && sizes.length) goTo(Math.min(n, sizes.length) - 1);
+            if (n > sizes.length) setError(T.pageTooHigh(sizes.length));
             setJump("");
           }}
         >
@@ -1317,11 +1336,17 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               title={tip(T.search, "Strg+F")}
               className="w-40 rounded-xs border border-line bg-sunken px-1.5 py-0.5 text-xs text-ink"
             />
-            <span className="w-14 font-mono text-xs">{find.done === null ? "" : `${find.at + 1}/${hits.length}`}</span>
+            <span role="status" className="min-w-14 font-mono text-xs">{find.done === null ? "" : find.done.trim() && find.v === version && !hits.length ? T.noMatch : `${find.at + 1}/${hits.length}`}</span>
             <IconBtn icon={ChevronUp} label={T.searchPrev} keys="Umschalt+Enter" onClick={() => seek(-1)} />
             <IconBtn icon={ChevronDown} label={T.searchNext} keys="Enter" onClick={() => seek(1)} />
             <IconBtn icon={X} label={T.searchClose} keys={KEYS.escape} onClick={() => setFind(null)} />
           </form>
+        )}
+        {mode && (
+          <span className="flex items-center gap-1 text-sm text-accent">
+            <IconBtn icon={mode[0]} label={mode[1]} keys={KEYS.escape} text aria-pressed className={btn + on(true)} onClick={leaveMode} />
+            <span role="status">{mode[2]}</span>
+          </span>
         )}
         {tool === "link" && linkFrom && <span className="text-sm text-accent">{T.linkTarget}</span>}
       </div>
@@ -1605,6 +1630,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                     return its.map((it) => moved.find((n) => n.id === it.id) ?? it);
                   });
                 }}
+                onNotice={setError}
                 onSign={(k, x, y) => {
                   setTools(afterShape);
                   void placeSign(k, i, x, y);
