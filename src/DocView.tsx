@@ -208,7 +208,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   const snap = hist.list[hist.at] ?? EMPTY;
   const { items, sizes } = snap;
   const dirty = snap !== saved;
-  const selItems = items.filter((it) => it.page === selection.page && selection.ids.includes(it.id));
+  // gesperrte Ebenen hier zentral aus der Auswahl: Löschen, Verschieben, Ändern sehen sie nie (Original-Objekte = Ebene 1)
+  const selIds = selection.ids.filter((i) => {
+    const it = items.find((x) => x.id === i);
+    return !locks.includes(it ? layerOf(it) : 1);
+  });
+  const selItems = items.filter((it) => it.page === selection.page && selIds.includes(it.id));
 
   const edit = (f: (items: Item[]) => Item[]) => {
     setError(undefined);
@@ -655,8 +660,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       !paras && !drop.length && edits.every((e) => "matrix" in e));
 
   const removeSel = (ownOnly = false) => {
-    const orig = selection.ids.filter((i) => i < 0 && !isPara(i)).map((i) => ({ index: -1 - i }));
-    const paras = selection.ids.filter(isPara).map((i) => PARA0 - i);
+    const orig = selIds.filter((i) => i < 0 && !isPara(i)).map((i) => ({ index: -1 - i }));
+    const paras = selIds.filter(isPara).map((i) => PARA0 - i);
     // Original-Objekte nur auf Ebene 1: sonst unsichtbar ausgewählt
     if ((orig.length || paras.length) && !ownOnly && layer === 1) {
       return origOp(selection.page, orig, [], selItems.map((it) => it.id), paras.length ? { i: paras, dx: 0, dy: 0, del: true } : undefined);
@@ -802,7 +807,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         return;
       }
       const nudge = (dx: number, dy: number, n: number) => () =>
-        edit((all) => all.map((it) => it.page === selection.page && selection.ids.includes(it.id) ? moveItem(it, dx * n, dy * n) : it));
+        edit((all) => all.map((it) => it.page === selection.page && selIds.includes(it.id) ? moveItem(it, dx * n, dy * n) : it));
       const act = keyMap([
         [KEYS.save, () => void save().catch(() => {})],
         [KEYS.saveAs, () => setSaveDlg({ flat: false, encrypt: false, pw: "", pw2: "" })],
@@ -1385,7 +1390,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                 zoom={zoom}
                 version={version}
                 items={items.filter((x) => x.page === i)}
-                selected={selection.page === i ? selection.ids : []}
+                selected={selection.page === i ? selIds : []}
                 tool={tool}
                 penTool={settings.auto ? penTool : tool}
                 typers={typers}
