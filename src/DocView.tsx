@@ -16,7 +16,7 @@ import {
 } from "./ink";
 import { idle, newQueue, peekDoc, reshapes, run, staleOp, useDoc, type Queue } from "./docstore";
 import { onlyActivates } from "./tabs";
-import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, on, pwProblem, Toast, useOutside } from "./ui";
+import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, on, pwProblem, Toast, useFit, useOutside } from "./ui";
 import { T, tip } from "./i18n";
 import { BAR_TOOLS, comboOf, KEYS, keyMap, LAYERS, QUICK, TOOL_LABELS } from "./keys";
 import { LOCK_EVENT, lockedLayers, setLayerLocked } from "./layers";
@@ -182,6 +182,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   useOutside(!!optsFor, (t) => !!optsPop.current?.contains(t), () => setOptsFor(undefined));
   const [selection, setSelection] = useState<{ page: number; ids: number[] }>({ page: -1, ids: [] });
   const [current, setCurrent] = useState(0);
+  useFit(optsPop, optsFor);
   const [jump, setJump] = useState("");
   /** Meldung als Toast; weg bei ✕, nach 6 s, bei Undo/Redo und bei der nächsten erfolgreichen Änderung */
   const [error, setError] = useState<string>();
@@ -538,12 +539,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     void mdOf(i).then((md) => md !== null && setMdEdit((m) => m ?? openMd(i, md, false)));
   };
   useOutside(!!tmenu, (t) => !!t.closest("[data-tmenu]"), () => setTmenu(undefined));
-  useEffect(() => {
-    if (!tmenu) return;
-    const key = (e: KeyboardEvent) => void (e.key === "Escape" && setTmenu(undefined));
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, [tmenu]);
+  const tmenuPop = useRef<HTMLDivElement>(null);
+  useFit(tmenuPop, tmenu);
   const movePage = (from: number, to: number) => void pageOp({ op: "move", from, to }, (its) => afterMove(its, from, to));
 
   /** Undo/Redo: Seitenstand im Backend mitziehen, wenn er sich unterscheidet. */
@@ -1483,7 +1480,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
             />
           ))}
           {tmenu && tsel.length > 0 && (
-            <div data-tmenu role="menu" className="fixed z-30 flex flex-col rounded-sm border border-line bg-surface p-0.5 shadow-raised"
+            <div ref={tmenuPop} data-tmenu role="menu" className="fixed z-30 flex flex-col rounded-sm border border-line bg-surface p-0.5 shadow-raised"
               style={{ left: Math.min(tmenu.x, innerWidth - 180), top: Math.min(tmenu.y, innerHeight - 200) }}
               onClick={() => setTmenu(undefined)}>
               <IconBtn icon={Trash} label={T.del} keys="Entf" text role="menuitem" className={btn + " px-2"} disabled={tsel.length >= sizes.length} onClick={() => deletePages(tsel)} />

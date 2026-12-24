@@ -427,12 +427,6 @@ export function PageView(p: PageProps) {
   // Rechtsklick-Menü an Stelle (pt); `on` = worauf geklickt wurde
   const [menu, setMenu] = useState<{ x: number; y: number; on: "sel" | "empty" | "text" }>();
   useOutside(!!menu, (t) => !!t.closest("[data-menu]"), () => setMenu(undefined));
-  useEffect(() => {
-    if (!menu) return;
-    const key = (e: KeyboardEvent) => void (e.key === "Escape" && setMenu(undefined));
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, [menu]);
   // Zahnrad der Mini-Leiste: zu, sobald sich die Auswahl ändert
   const [gear, setGear] = useState(false);
   const [gearKey, setGearKey] = useState(selected.join());
