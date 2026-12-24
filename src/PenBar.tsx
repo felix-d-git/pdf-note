@@ -112,6 +112,9 @@ export function PenBar({ pens, auto, act, onPick, onEdit, onPens }: {
               setOpen(i);
             }}
           >
+            {/* Stärke als Balken unter dem Symbol (Marker durchscheinend) */}
+            <span aria-hidden data-width className="pointer-events-none absolute right-1 bottom-0 left-1 rounded-pill"
+              style={{ height: Math.min(6, Math.max(1, p.kind === "marker" ? p.size / 4 : p.size)), background: rgb(p.color), opacity: p.kind === "marker" ? 0.5 : 1 }} />
             {auto && act(p, "pen") && <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-pill bg-accent" aria-label={T.penMark} />}
           </IconBtn>
         );

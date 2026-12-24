@@ -33,6 +33,7 @@ const DE: Chapter[] = [
   ] },
   { id: "tools", icon: PenTool, title: "Werkzeuge", lines: [
     "Ein Form-Werkzeug (Linie, Pfeil, Rechteck, Kreis, Koordinatensystem, Platz) gilt für eine Form, danach kehrt das vorige Werkzeug zurück. Doppelklick auf das Symbol = Schloss (bleibt aktiv).",
+    "Seltene Werkzeuge (Koordinatensystem, 3D-Körper, Formular, Link) stehen im Menü „Weitere Werkzeuge“; das aktive erscheint in der Leiste. Die Kürzel bleiben.",
   ] },
   { id: "text", icon: Type, title: "Text tippen und PDF-Text ändern", lines: [
     [MousePointer2, "Auswahl/Text: auf freie Fläche klicken und tippen → Textfeld (Ebene 3)."],
@@ -83,11 +84,12 @@ const DE: Chapter[] = [
     [Files, "Seitenleiste: Klick springt zur Seite, Vorschaubilder ziehen sortiert um, Rechtsklick löscht oder dreht. Die Leiste scrollt unabhängig; Knopf „Zur aktuellen Seite“ holt die Miniatur der sichtbaren Seite ins Bild."],
     [FilePlus, "Seite einfügen: leer, liniert, kariert, Punkte, Markdown-Seite, PDF anhängen, Bild als Seite."],
     [Bookmark, "Lesezeichen: auf die aktuelle Seite setzen, ein-/ausrücken, umbenennen."],
+    "Das Seiten-Menü der Leiste enthält auch Drehen, Texterkennung und „Markdown bearbeiten“.",
   ] },
   { id: "notebook", icon: NotebookPen, title: "Notizbuch, Vorlagen, Markdown", lines: [
     [NotebookPen, "Neue Notiz-PDF anlegen und beliebig Seiten mit Vorlage (liniert, kariert, Punkte) anfügen."],
     [FileCode, "Markdown-Seite: Text in Markdown schreiben, wird als Seite gesetzt – **fett**, *kursiv*, `Code`, [Link](https://…), Listen, Tabellen, Formeln $…$ und $$…$$ (offline, als Vektor). Fehlerhafte Formel bleibt als Code stehen."],
-    [FilePenLine, "Bearbeiten: Doppelklick mit dem Lasso, Kontextmenü der Miniatur oder Knopf „Markdown bearbeiten“. Links Quelltext, rechts Vorschau; Esc/Fertig übernimmt (ein Undo-Schritt), Abbrechen verwirft. Striche und Objekte bleiben; liegen sie unter dem neuen Seitenende, kommt ein Hinweis."],
+    [FilePenLine, "Bearbeiten: Doppelklick mit dem Lasso, Kontextmenü der Miniatur oder „Markdown bearbeiten“ im Seiten-Menü. Links Quelltext, rechts Vorschau; Esc/Fertig übernimmt (ein Undo-Schritt), Abbrechen verwirft. Striche und Objekte bleiben; liegen sie unter dem neuen Seitenende, kommt ein Hinweis."],
   ] },
   { id: "search", icon: Search, title: "Suche und Anker-Links", lines: [
     "Strg+F sucht im Text der PDF; Enter = nächster, Umschalt+Enter = voriger Treffer.",
@@ -143,6 +145,7 @@ const EN: Chapter[] = [
   ] },
   { id: "tools", icon: PenTool, title: "Tools", lines: [
     "A shape tool (line, arrow, rectangle, circle, coordinate system, space) draws one shape, then the previous tool returns. Double-click its icon = lock (stays active).",
+    "Rare tools (coordinate system, 3D solid, form, link) are in the “More tools” menu; the active one shows in the toolbar. Shortcuts are unchanged.",
   ] },
   { id: "text", icon: Type, title: "Typing and editing PDF text", lines: [
     [MousePointer2, "Select/Text: click on an empty spot and type → text box (layer 3)."],
@@ -193,11 +196,12 @@ const EN: Chapter[] = [
     [Files, "Sidebar: drag thumbnails to reorder, click (Ctrl/Shift for several), right-click: delete, cut, copy, paste (also into other tabs), duplicate, rotate; Del deletes. The sidebar scrolls on its own; „Go to current page“ brings the visible page's thumbnail into view."],
     [FilePlus, "Insert page: blank, lined, squared, dots, Markdown page, append PDF, image as page."],
     [Bookmark, "Bookmarks: set on the current page, indent/outdent, rename."],
+    "The pages menu in the toolbar also holds rotate, text recognition and “Edit Markdown”.",
   ] },
   { id: "notebook", icon: NotebookPen, title: "Notebook, templates, Markdown", lines: [
     [NotebookPen, "Create a new note PDF and add pages with a template (lined, squared, dots)."],
     [FileCode, "Markdown page: write Markdown, it is typeset as a page – **bold**, *italic*, `code`, [link](https://…), lists, tables, formulas $…$ and $$…$$ (offline, as vectors). A faulty formula stays as code."],
-    [FilePenLine, "Edit: double-click with the lasso, thumbnail context menu or the „Edit Markdown“ button. Source left, preview right; Esc/Done applies (one undo step), Cancel discards. Strokes and objects stay; a hint appears if they lie below the new page end."],
+    [FilePenLine, "Edit: double-click with the lasso, thumbnail context menu or „Edit Markdown“ in the pages menu. Source left, preview right; Esc/Done applies (one undo step), Cancel discards. Strokes and objects stay; a hint appears if they lie below the new page end."],
   ] },
   { id: "search", icon: Search, title: "Search and anchor links", lines: [
     "Ctrl+F searches the PDF text; Enter = next, Shift+Enter = previous hit.",

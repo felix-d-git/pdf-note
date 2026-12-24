@@ -18,7 +18,7 @@ const de = {
   solid: "3D-Körper", cuboid: "Quader", cube: "Würfel", cylinder: "Zylinder", sphere: "Kugel", square: "Quadrat", circle: "Kreis",
   lineStyle: "Strichart", solidLine: "durchgezogen", dashed: "gestrichelt", dotted: "gepunktet",
   eraseWhole: "ganzer Strich", erasePart: "nur überfahrener Teil",
-  pageAdd: "Seite einfügen", blank: "Leer", lined: "Liniert", squared: "Kariert", dots: "Punkte", markdownPage: "Markdown-Seite",
+  pageAdd: "Seiten: einfügen, drehen, Texterkennung", blank: "Leer", lined: "Liniert", squared: "Kariert", dots: "Punkte", markdownPage: "Markdown-Seite",
   markdownEdit: "Markdown bearbeiten", appendPdf: "PDF anhängen", imagePage: "Bild als Seite", rotate: "Seite drehen",
   ocr: "Text erkennen (OCR)", ocrRunning: "Text wird erkannt …", noMatch: "Keine Treffer",
   redactHint: "Bereich aufziehen, der geschwärzt werden soll", spaceHint: "Nach unten ziehen, um Platz einzufügen", signPlace: "Zum Platzieren auf die Seite klicken",
@@ -27,7 +27,7 @@ const de = {
   search: "Suchen", searchClose: "Suche schließen", linkTarget: "Ziel anklicken (Esc bricht ab)",
   pages: "Seiten", marks: "Lesezeichen", markAdd: "Lesezeichen auf aktuelle Seite", toCurrent: "Zur aktuellen Seite", up: "Nach oben", down: "Nach unten",
   outdent: "Ausrücken", indent: "Einrücken", markTarget: "Ziel = aktuelle Seite", del: "Löschen", noMarks: "Keine Lesezeichen",
-  cancel: "Abbrechen", apply: "Übernehmen", done: "Fertig", preview: "Vorschau", title: "Titel",
+  cancel: "Abbrechen", apply: "Übernehmen", done: "Fertig", preview: "Vorschau", title: "Titel", moreTools: "Weitere Werkzeuge",
   fieldHint: (k: "text" | "check" | "radio" | "combo" | "list" | "sig", name: string, ro: boolean) => {
     const kind = { text: "Text", check: "Kontrollkästchen", radio: "Optionsfeld", combo: "Auswahlliste", list: "Liste", sig: "Signatur" }[k];
     const how = k === "sig" ? "zum Unterschreiben „Unterschrift“ im Plus-Menü wählen und auf das Feld klicken."
@@ -105,7 +105,7 @@ const en: Strings = {
   solid: "3D solid", cuboid: "Cuboid", cube: "Cube", cylinder: "Cylinder", sphere: "Sphere", square: "Square", circle: "Circle",
   lineStyle: "Line style", solidLine: "solid", dashed: "dashed", dotted: "dotted",
   eraseWhole: "whole stroke", erasePart: "only the part touched",
-  pageAdd: "Insert page", blank: "Blank", lined: "Lined", squared: "Squared", dots: "Dots", markdownPage: "Markdown page",
+  pageAdd: "Pages: insert, rotate, text recognition", blank: "Blank", lined: "Lined", squared: "Squared", dots: "Dots", markdownPage: "Markdown page",
   markdownEdit: "Edit Markdown", appendPdf: "Append PDF", imagePage: "Image as page", rotate: "Rotate page",
   ocr: "Recognise text (OCR)", ocrRunning: "Recognising text …", noMatch: "No matches",
   redactHint: "Drag over the area to redact", spaceHint: "Drag down to insert space", signPlace: "Click on the page to place it",
@@ -114,7 +114,7 @@ const en: Strings = {
   search: "Search", searchClose: "Close search", linkTarget: "Click the target (Esc cancels)",
   pages: "Pages", marks: "Bookmarks", markAdd: "Bookmark current page", toCurrent: "Go to current page", up: "Move up", down: "Move down",
   outdent: "Outdent", indent: "Indent", markTarget: "Target = current page", del: "Delete", noMarks: "No bookmarks",
-  cancel: "Cancel", apply: "Apply", done: "Done", preview: "Preview", title: "Title",
+  cancel: "Cancel", apply: "Apply", done: "Done", preview: "Preview", title: "Title", moreTools: "More tools",
   fieldHint: (k: "text" | "check" | "radio" | "combo" | "list" | "sig", name: string, ro: boolean) => {
     const kind = { text: "text", check: "check box", radio: "radio button", combo: "drop-down", list: "list", sig: "signature" }[k];
     const how = k === "sig" ? "to sign, choose “Signature” in the plus menu and click the field."

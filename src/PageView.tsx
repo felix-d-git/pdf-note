@@ -130,6 +130,21 @@ const Field = z.object({
 type Field = z.infer<typeof Field>;
 type Rect4 = [number, number, number, number];
 const MM = 72 / 25.4;
+/** „Platz einfügen“: liegt `y` in einer Textzeile, an deren nähere Ober-/Unterkante rücken (höchstens 20 pt) */
+export function snapGap(lines: CharLine[], y: number): number {
+  const spans = lines.filter((l) => l.boxes.length).map((l) => [Math.min(...l.boxes.map((b) => b[1])), Math.max(...l.boxes.map((b) => b[3]))] as const);
+  // ineinanderragende Zeilen zu Blöcken verschmelzen, sonst landet die Kante mitten in der Nachbarzeile
+  const merged: [number, number][] = [];
+  for (const [a, b] of spans.sort((p, q) => p[0] - q[0])) {
+    const last = merged.at(-1);
+    if (last && a < last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  const hit = merged.find(([a, b]) => y > a && y < b);
+  if (!hit) return y;
+  const edge = y - hit[0] < hit[1] - y ? hit[0] : hit[1];
+  return Math.abs(edge - y) <= 20 ? edge : y;
+}
 /** Kleinste Feldseite beim Ziehen an den Griffen (pt) */
 const FIELD_MIN = 6;
 /** Feldrechteck nach Ziehen um (dx, dy) an Griff `h` ("move" = verschieben), in der Seite `size` gehalten. */
@@ -328,7 +343,7 @@ export function PageView(p: PageProps) {
     points: [[x0, y0, 0.5], [x1, y1, 0.5]], text: "",
   })) : [];
   // Textabsätze (Klick bearbeitet) und Zeichen inkl. OCR-Text (Ziehen markiert, Marker rastet ein), je Stand
-  const textOn = visible && (p.layer === 1 || tool === "lasso" || tool === "marker" || p.penTool === "marker");
+  const textOn = visible && (p.layer === 1 || tool === "lasso" || tool === "space" || tool === "marker" || p.penTool === "marker");
   const [paras, setParas] = useState<{ v: number; list: Para[]; chars: CharLine[] }>({ v: -1, list: [], chars: [] });
   // bearbeiteter Absatz: Index, Verschiebung und feste Breite aus Griffleiste/Breitengriff
   const [pedit, setPedit] = useState<{ i: number; dx: number; dy: number; w?: number }>();
@@ -763,7 +778,7 @@ export function PageView(p: PageProps) {
       g.current = at ? { t: "tsel", a: at, b: at, x, y, moved: false, fresh } : { t: "lasso", poly: [[x, y]], rect: mouse, fresh, add: add ? selected : null, l: L };
       rerender();
     } else if (t === "space") {
-      g.current = { t: "space", y, dy: 0 };
+      g.current = { t: "space", y: snapGap(clist, y), dy: 0 };
       rerender();
     } else {
       g.current = { t: "shape", item: { ...make(t, preset, q, false), ...shapeProps(t, p.opts), points: [q, q] } };

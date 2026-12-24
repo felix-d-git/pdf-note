@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import {
   ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, LoaderCircle, Maximize, MoveHorizontal, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
   FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, ListIndentDecrease,
-  ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
+  Ellipsis, ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
   Rows3, Save, ScanText, Signature, Slash, Square, SquareX, Tags, Trash, Type, Undo2, X, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react";
 import { z } from "zod";
@@ -91,6 +91,12 @@ const MODES: Partial<Record<Tool, [LucideIcon, string, string]>> = {
 };
 const PAGE_KINDS: [string, LucideIcon, string][] = [["blank", File, T.blank], ["lined", Rows3, T.lined], ["grid", Grid3x3, T.squared], ["dots", Grip, T.dots]];
 
+const RARE_TOOLS: Tool[] = ["axes", "solid", "form", "link"];
+/** Objekt ganz in die Seite schieben (Unterschrift/Bild am Rand) */
+export function inPage(it: Item, [w, h]: [number, number]): Item {
+  const b = box(it);
+  return moveItem(it, Math.max(-b.x0, Math.min(0, w - b.x1)), Math.max(-b.y0, Math.min(0, h - b.y1)));
+}
 const inField = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
 const readUrl = (b: Blob) => new Promise<string>((res, rej) => {
   const r = new FileReader();
@@ -719,7 +725,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     img.src = `data:${imageMime(b64) ?? "image/png"};base64,${b64}`;
     await img.decode();
     // 1 px = 0,75 pt (96 dpi); höchstens 80 % der kürzeren Seitenkante
-    place([imageItem(page, b64, img.naturalWidth * 0.75, img.naturalHeight * 0.75, x, y, 0.8 * Math.min(w, h))]);
+    place([inPage(imageItem(page, b64, img.naturalWidth * 0.75, img.naturalHeight * 0.75, x, y, 0.8 * Math.min(w, h)), [w, h])]);
   }
 
   /** gespeicherte Unterschrift → Werkzeug (Klick platziert), sonst erst zeichnen */
@@ -732,7 +738,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     const img = new Image();
     img.src = `data:image/png;base64,${b64}`;
     await img.decode();
-    place([imageItem(page, b64, img.naturalWidth, img.naturalHeight, x, y, kind === "sign" ? 150 : 50)], true); // zurück zum vorigen Werkzeug (`onSign`)
+    place([inPage(imageItem(page, b64, img.naturalWidth, img.naturalHeight, x, y, kind === "sign" ? 150 : 50), sizes[page] ?? A4)], true); // zurück zum vorigen Werkzeug (`onSign`)
   }
 
   /** ohne `at` mittig in der Ansicht, mit `at` linke obere Ecke dort */
@@ -744,9 +750,17 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     const t = text.replace(/\r\n?/g, "\n").slice(0, 100_000);
     const points = textRect(ctx, t, pal.text, 0, 0);
     const [, [bw, bh] = [0, 0]] = points;
+    let top = at ? y : y - bh / 2;
+    const left = at ? x : x - bw / 2;
+    // Tag aus dem Menü (ohne Klickstelle) rutscht unter vorhandenen eigenen Text
+    if (extra?.tag && !at) {
+      for (const b of items.filter((it) => it.page === page && it.kind === "text").map(box).sort((a, b) => a.y0 - b.y0)) {
+        if (b.x0 < left + bw && b.x1 > left && b.y0 < top + bh && b.y1 > top) top = b.y1 + 2;
+      }
+    }
     place([moveItem({
       id: newId(), page, kind: "text", color: preset.color, opacity: 1, size: pal.text, simulated: false, points, text: t, ...extra,
-    }, at ? x : x - bw / 2, at ? y : y - bh / 2)]);
+    }, left, top)]);
   }
 
   /** Tag = Text mit fester Farbe und Wort (andere Viewer sehen das Wort als FreeText); Text bleibt editierbar */
@@ -1173,7 +1187,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         {sep}
         {/* Bei „Automatisch wechseln": Rahmen = Maus-Werkzeug, Punkt = Stift-Werkzeug; Doppelklick auf Form = Schloss */}
         {/* Rechtsklick auf ein Werkzeug mit Optionen: wählt es und öffnet die Optionen */}
-        {BAR_TOOLS.map(([t, icon, label, key]) => (
+        {/* seltene Werkzeuge stehen im Menü und erscheinen in der Leiste, solange sie aktiv sind */}
+        {BAR_TOOLS.filter(([t]) => !RARE_TOOLS.includes(t) || tool === t || (settings.auto && penTool === t)).map(([t, icon, label, key]) => (
           <span key={t} className="relative inline-flex">
           <IconBtn
             icon={icon}
@@ -1200,6 +1215,11 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
           )}
           </span>
         ))}
+        <Menu icon={Ellipsis} label={T.moreTools}>
+          {BAR_TOOLS.filter(([t]) => RARE_TOOLS.includes(t)).map(([t, icon, label, key]) => (
+            <MenuItem key={t} icon={icon} label={label} keys={key} onClick={() => chooseTool(t)} />
+          ))}
+        </Menu>
         {sep}
         {/* Ebenen: große Ein-Klick-Felder (Nummer + Inhaltsicon), Schloss direkt daneben */}
         {LAYERS.map(([l, icon, label]) => (
@@ -1211,7 +1231,6 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               className={`${btn} px-1 ${locks.includes(l) ? "text-ink" : ""}`} onClick={() => toggleLock(l)} />
           </span>
         ))}
-        <IconBtn icon={ImagePlus} label={T.image} keys={KEYS.image} onClick={() => void insertImageFile()} />
         <Menu icon={Plus} label={T.insert} keys={KEYS.paste}>
           <MenuItem icon={ImagePlus} label={T.imageFile} onClick={() => void insertImageFile()} />
           <MenuItem icon={Type} label={T.textBox} onClick={() => insertText("Text")} />
@@ -1264,16 +1283,16 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
           {PAGE_KINDS.map(([k, icon, l]) => <MenuItem key={k} icon={icon} label={l} onClick={() => insertBlank(k === "blank" ? undefined : k)} />)}
           <MenuItem icon={FileCode} label={T.markdownPage}
             onClick={() => setMdEdit(openMd(Math.min(current + 1, sizes.length), `# ${T.title}\n\n`, true))} />
+          {md !== null && <MenuItem icon={FilePenLine} label={T.markdownEdit} onClick={() => setMdEdit(openMd(current, md, false))} />}
+          <MenuItem icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
+          <MenuItem icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), "Bild", ["png", "jpg", "jpeg"])} />
+          <MenuItem icon={RotateCw} label={T.rotate} keys={KEYS.rotate} onClick={rotate} />
+          <MenuItem icon={ScanText} label={T.ocr} disabled={!!ocr} onClick={() => {
+            ocrStop.current = false;
+            setOcr("run");
+            void pageOp({ op: "ocr" }, (its) => its).finally(() => setOcr(undefined));
+          }} />
         </Menu>
-        {md !== null && <IconBtn icon={FilePenLine} label={T.markdownEdit} onClick={() => setMdEdit(openMd(current, md, false))} />}
-        <IconBtn icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
-        <IconBtn icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), "Bild", ["png", "jpg", "jpeg"])} />
-        <IconBtn icon={RotateCw} label={T.rotate} keys={KEYS.rotate} onClick={rotate} />
-        <IconBtn icon={ScanText} label={T.ocr} disabled={!!ocr} onClick={() => {
-          ocrStop.current = false;
-          setOcr("run");
-          void pageOp({ op: "ocr" }, (its) => its).finally(() => setOcr(undefined));
-        }} />
         {ocr && (
           <span role="status" className="flex items-center gap-1 text-sm text-accent">
             <LoaderCircle size={14} aria-hidden className="animate-spin" />{T.ocrRunning}

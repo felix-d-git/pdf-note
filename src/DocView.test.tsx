@@ -4,10 +4,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { DocView, type DocApi, type Snap } from "./DocView";
+import { DocView, inPage, type DocApi, type Snap } from "./DocView";
 import { dropDoc } from "./docstore";
 import { T } from "./i18n";
-import type { Item } from "./ink";
+import { imageItem, type Item } from "./ink";
 import type { PageView } from "./PageView";
 import { DEFAULT_SETTINGS } from "./settings";
 
@@ -219,4 +219,9 @@ test("#93 Speichern mit Schreibschutz: Meldung und Speichern unter, Änderungen 
   expect(host.textContent).toContain(T.saveDenied("a.pdf"));
   expect(host.querySelector(`[role="dialog"][aria-label="${T.saveAs}"]`)).not.toBeNull();
   expect(await apis.get("1")?.leave()).toBe(true);
+});
+
+test("#105: Unterschrift/Bild am Rand wird in die Seite geschoben", () => {
+  const it = imageItem(0, "x", 100, 40, 590, 5, 150);
+  expect(inPage(it, [595, 842]).points.map(([x, y]) => [x, y])).toEqual([[495, 0], [595, 40]]);
 });

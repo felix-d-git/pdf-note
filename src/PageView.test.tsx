@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { box, curve, DEFAULT_PRESET, makeSpace, PARA0, savedWidth, SHAPE_OPTS, type Item, type Layer, type Preset, type ShapeOpts } from "./ink";
 import { T } from "./i18n";
-import { dragRect, PageView, type NewField, type OrigEdit, type ParaMove } from "./PageView";
+import { dragRect, PageView, snapGap, type NewField, type OrigEdit, type ParaMove } from "./PageView";
 import { DEFAULT_SETTINGS, type Settings, type Tool } from "./settings";
 
 const FELD = { xref: 9, kind: "check", name: "H", rect: [20, 60, 32, 72], value: "Off", on: "Yes", options: [], readonly: false, multiline: false };
@@ -937,4 +937,12 @@ test("#59: Klick mit Auswahl auf ein Feld legt kein Textfeld an; Stift zeichnet 
   fire(page, "pointerup", 150, 112, 0, "pen");
   expect(ui.added.map((i) => i.kind)).toEqual(["ink"]);
   delete answers.form_fields;
+});
+
+test("#105: Platz einfügen rastet aus einer Textzeile an ihre nähere Kante", () => {
+  const line = (y0: number, y1: number) => ({ text: "a", boxes: [[0, y0, 10, y1] as [number, number, number, number]] });
+  const lines = [line(100, 112), line(111, 123), line(140, 152)];
+  expect(snapGap(lines, 104)).toBe(100);
+  expect(snapGap(lines, 118)).toBe(123);
+  expect(snapGap(lines, 130)).toBe(130);
 });
