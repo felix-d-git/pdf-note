@@ -64,6 +64,12 @@ const de = {
     ["Speichern", "Strg+S schreibt alles in die PDF selbst – keine Zusatzdateien. Andere Programme zeigen deine Notizen ebenfalls."],
     ["Hilfe", "F1 oder ? öffnet die Hilfe mit allen Tasten. Dort kannst du diese Tour jederzeit neu starten."],
   ] as [string, string][],
+  // Start und Tabs
+  openDocs: "Offene Dokumente", newShort: "Neu",
+  openBroken: (f: string) => `„${f}" ist beschädigt oder keine PDF.`,
+  openNotFound: (f: string) => `„${f}" wurde nicht gefunden.`,
+  openDenied: (f: string) => `Zugriff auf „${f}" verweigert.`,
+  openFailed: (f: string, why: string) => `„${f}" konnte nicht geöffnet werden: ${why}`,
 };
 export type Strings = typeof de;
 
@@ -132,6 +138,12 @@ const en: Strings = {
     ["Save", "Ctrl+S writes everything into the PDF itself – no extra files. Other programs show your notes too."],
     ["Help", "F1 or ? opens the help with every key. You can restart this tour from there at any time."],
   ],
+  // Start und Tabs
+  openDocs: "Open documents", newShort: "New",
+  openBroken: (f: string) => `"${f}" is damaged or not a PDF.`,
+  openNotFound: (f: string) => `"${f}" was not found.`,
+  openDenied: (f: string) => `Access to "${f}" was denied.`,
+  openFailed: (f: string, why: string) => `Could not open "${f}": ${why}`,
 };
 
 export const STRINGS = { de, en };

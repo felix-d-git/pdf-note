@@ -3,21 +3,22 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowLeftRight, CircleHelp, Columns2, FileWarning, FolderOpen, History, Keyboard, Monitor, Moon, NotebookPen, Plus, Settings as Gear, Star, Sun, X } from "lucide-react";
+import { ArrowLeftRight, CircleHelp, Columns2, File, FileWarning, FolderOpen, Grid3x3, History, Keyboard, Monitor, Moon, NotebookPen, Plus, Settings as Gear, Star, Sun, TextAlignJustify, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dropDoc } from "./docstore";
 import { DocView, PageState, toSnap, type DocApi, type Snap } from "./DocView";
 import { CmdPalette, Help } from "./help";
 import { T } from "./i18n";
 import { comboOf, KEYS, keyMap } from "./keys";
+import { openError } from "./openError";
 import { firstFile, fromSession, loadSession, storeSession, toSession, type DocStart, type Session } from "./session";
-import { addRecent, applyTheme, captureBinding, describe, loadRecent, loadSettings, storeRecent, toggleFav, type Recent, Settings as SettingsSchema, storeSettings, type Settings } from "./settings";
+import { addRecent, applyTheme, captureBinding, describe, loadRecent, loadSettings, storeRecent, toggleFav, type Recent, LIMITS, storeSettings, type Settings } from "./settings";
 import { setLimits } from "./render";
 import {
   activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
 } from "./tabs";
 import { Tour, tourSeen } from "./tour";
-import { BTN as btn, Dialog, FIELD, IconBtn, on, pwProblem, Toast, useOutside } from "./ui";
+import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, NumField, on, pwProblem, Toast, useEscape, useFit, useOutside } from "./ui";
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** Sitzung einmal je Programmstart wiederherstellen (StrictMode führt Effekte doppelt aus); Öffnen wartet darauf */
@@ -43,6 +44,8 @@ export default function App() {
   useOutside(showSettings, (t) => !!settingsPop.current?.contains(t), () => setShowSettings(false));
   const [showRecent, setShowRecent] = useState(false);
   const [recent, setRecentState] = useState(loadRecent);
+  useEscape(showRecent, () => setShowRecent(false));
+  useFit(settingsPop, showSettings);
   const setRecent = (f: (r: Recent) => Recent) => setRecentState((r) => {
     const n = f(r);
     storeRecent(n);
@@ -154,9 +157,15 @@ export default function App() {
     let password: string | null = null;
     for (;;) {
       try {
-        const snap = toSnap(PageState.parse(await invoke("open_pdf", { id, path: p, password })));
-        // das Backend fragt nur bei geschützten Dateien nach einem Passwort
-        return { id, snap: { ...snap, encrypted: password !== null } };
+        const raw = await invoke("open_pdf", { id, path: p, password });
+        try {
+          // das Backend fragt nur bei geschützten Dateien nach einem Passwort
+          return { id, snap: { ...toSnap(PageState.parse(raw)), encrypted: password !== null } };
+        } catch (e) {
+          // unbrauchbar (z. B. 0 Seiten): nicht im Backend offen lassen
+          void invoke("close_pdf", { id });
+          throw e;
+        }
       } catch (e) {
         if (String(e) !== "PASSWORT_NOETIG" && String(e) !== "PASSWORT_FALSCH") throw e;
         password = await askPassword(fileName(p), String(e) === "PASSWORT_FALSCH");
@@ -180,7 +189,7 @@ export default function App() {
       setRecent((x) => addRecent(x, p));
       setError(undefined);
     } catch (e) {
-      setError(`Öffnen fehlgeschlagen: ${String(e)}`);
+      setError(openError(fileName(p), e));
     } finally {
       opening.current = opening.current.filter((o) => o !== p);
     }
@@ -248,13 +257,27 @@ export default function App() {
     if (typeof p === "string") await openPath(p);
   }
 
-  /** Neue Notiz-PDF (eine leere A4-Seite) anlegen und öffnen. */
-  async function newFile() {
+  /** Vorlage auf die leere Seite: Vorlagenseite davor einfügen (vorhandene Seitenoperation), leere löschen, speichern. */
+  async function applyTemplate(path: string, template: string) {
+    const id = nextId.current++;
+    await invoke("open_pdf", { id, path, password: null });
+    try {
+      await invoke("page_op", { id, op: { op: "blank", at: 0, width: 595, height: 842, template } });
+      await invoke("page_op", { id, op: { op: "delete", index: 1 } });
+      await invoke("save_pdf", { id, items: [], target: null, flat: false, force: false, password: null });
+    } finally {
+      void invoke("close_pdf", { id });
+    }
+  }
+
+  /** Neue Notiz-PDF (eine A4-Seite, `template` wie beim Seiteneinfügen) anlegen und öffnen. */
+  async function newFile(template?: "lined" | "grid") {
     let p;
     try {
       p = await saveDialog({ defaultPath: "Notizen.pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
       if (!p) return;
       await invoke("new_pdf", { path: p });
+      if (template) await applyTemplate(p, template);
     } catch (e) {
       return setError(`Anlegen fehlgeschlagen: ${String(e)}`);
     }
@@ -365,6 +388,24 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // aktiven Tab in die Leiste(n) scrollen
+  useEffect(() => {
+    root.current?.querySelectorAll("[data-tab] [aria-selected=true]").forEach((el) => el.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+  }, [panes, state.split, tabs.length]);
+
+  /** Pfeiltasten/Pos1/Ende in der Tab-Leiste: wählen und Fokus mitnehmen */
+  const tabKey = (i: number, pane?: Pane) => (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const n = tabs.length;
+    const j = ({ ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 } as Record<string, number>)[e.key];
+    const t = j === undefined ? undefined : tabs[j];
+    if (!t) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setState((s) => (pane === undefined ? show(s, t.id) : pickDoc(s, t.id, pane)));
+    e.currentTarget.closest("[role=tablist]")?.querySelector<HTMLElement>(`[data-tab="${j}"] [role=tab]`)?.focus();
+  };
+
   // Tabs per Zeiger umsortieren (wie Vorschaubilder: HTML5-Drag&Drop geht in Tauri bei aktivem Datei-Drop nicht)
   const tabDown = (i: number) => (e: React.PointerEvent) => {
     if (e.buttons === 1) tabDrag.current = { from: i, x: e.clientX, y: e.clientY, moved: false };
@@ -410,6 +451,14 @@ export default function App() {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) setRatio(ratioAt(e));
   };
 
+  const newMenu = (text?: string) => (
+    <Menu icon={NotebookPen} label={T.newFile} text={text}>
+      <MenuItem icon={File} label={T.blank} onClick={() => void newFile()} />
+      <MenuItem icon={TextAlignJustify} label={T.lined} onClick={() => void newFile("lined")} />
+      <MenuItem icon={Grid3x3} label={T.squared} onClick={() => void newFile("grid")} />
+    </Menu>
+  );
+
   const paneOf = (id: number): Pane | undefined =>
     panes[0] === id ? 0 : state.split && panes[1] === id ? 1 : undefined;
   const paneStyle = (p: Pane) => ({ order: p * 2, flex: `${state.split ? `var(--r${p === 0 ? "" : "2"})` : 1} 1 0` });
@@ -441,7 +490,7 @@ export default function App() {
 
   /** Tab-Leiste: ohne `pane` die eine Leiste im Kopf, sonst die einer Split-Hälfte (zeigt alle Dokumente, Klick nur für diese Hälfte) */
   const tabBar = (pane?: Pane) => (
-    <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" onPointerMove={barMove} onPointerUp={barUp} onPointerCancel={() => {
+    <div role="tablist" aria-label={T.openDocs} className="flex min-w-0 flex-1 gap-1 overflow-x-auto" onPointerMove={barMove} onPointerUp={barUp} onPointerCancel={() => {
       tabDrag.current = null;
       setDrop(undefined);
     }}>
@@ -449,24 +498,34 @@ export default function App() {
         // ohne Split: Hälfte 0; mit Split: nur das Dokument dieser Leiste
         const shown = pane === undefined ? paneOf(t.id) !== undefined : panes[pane] === t.id;
         const lit = shown && (pane ?? 0) === state.active;
+        // roving tabindex: nur der gezeigte Tab der Leiste (sonst der erste) liegt in der Tab-Reihenfolge
+        const any = pane === undefined ? paneOf(activeId(state) ?? -1) !== undefined : panes[pane] !== undefined;
+        const stop = (any ? shown : i === 0) ? 0 : -1;
         const mark = drop?.to === i && i !== drop.from ? (i < drop.from ? " border-l-accent" : " border-r-accent") : "";
         return (
           <div
             key={t.id}
+            role="presentation"
             data-tab={i}
             title={t.path}
             onPointerDown={tabDown(i)}
             onClick={() => setState((s) => (pane === undefined ? show(s, t.id) : pickDoc(s, t.id, pane)))}
+            // Mittelklick schließt; ohne preventDefault startet WebView2 den Bildlauf
+            onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+            onAuxClick={(e) => e.button === 1 && void close(t)}
             className={`flex shrink-0 cursor-default items-center gap-1 rounded-xs border-2 border-transparent py-0.5 pr-1 pl-2.5 text-sm select-none ${
               lit ? "bg-raised text-ink" : shown ? "bg-surface text-ink-2" : "text-ink-2 hover:bg-surface"
             }${mark}`}
           >
-            <span className="max-w-48 truncate">{t.dirty && <span className="text-accent">* </span>}{fileName(t.path)}</span>
+            <button type="button" role="tab" aria-selected={shown} tabIndex={stop} className="max-w-48 cursor-default truncate rounded-xs" onKeyDown={tabKey(i, pane)}>
+              {t.dirty && <span className="text-accent">* </span>}{fileName(t.path)}
+            </button>
             <IconBtn
               icon={X}
-              label={T.close}
+              label={`${T.close}: ${fileName(t.path)}`}
               keys={KEYS.close}
-              className="rounded-xs p-0.5 text-ink-3 hover:bg-line hover:text-ink"
+              tabIndex={stop}
+              className="rounded-xs p-1 text-ink-3 hover:bg-line hover:text-ink"
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
@@ -483,7 +542,7 @@ export default function App() {
     <div ref={root} className="flex h-full flex-col" style={{ "--r": ratio, "--r2": 1 - ratio } as React.CSSProperties}>
       <Toast msg={error} onClose={closeError} className="fixed" />
       <header className="relative flex items-center gap-1 border-b border-line bg-sunken px-2 py-1">
-        <IconBtn icon={NotebookPen} label={T.newFile} onClick={() => void newFile()} />
+        {newMenu()}
         <IconBtn icon={FolderOpen} label={T.open} keys={KEYS.open} onClick={() => void pickFile()} />
         <IconBtn icon={History} label={T.recent} className={btn + on(showRecent)} aria-pressed={showRecent} onClick={() => setShowRecent((s) => !s)} />
         {state.split ? <div className="flex-1" /> : tabBar()}
@@ -493,7 +552,7 @@ export default function App() {
         <IconBtn icon={Gear} label={T.settings} className={btn + on(showSettings)} aria-pressed={showSettings} onClick={() => setShowSettings((s) => !s)} />
         <IconBtn icon={CircleHelp} label={T.help} keys={KEYS.help} className={btn + on(help)} aria-pressed={help} onClick={() => setHelp(true)} />
         {missing.length > 0 && (
-          <IconBtn icon={FileWarning} label={T.missing(missing.join(", "))} className={btn + " text-accent"} onClick={() => setMissing([])} />
+          <IconBtn icon={FileWarning} label={T.missing(missing.join(", "))} className={btn + " text-accent!"} onClick={() => setMissing([])} />
         )}
         {showRecent && (
           <div className="absolute top-full left-3 z-10 mt-1 w-96 rounded-sm border border-line bg-raised p-2 text-sm text-ink-2 shadow-raised">
@@ -532,11 +591,7 @@ export default function App() {
             {(["preload", "preloadHidden", "memMb"] as const).map((k) => (
               <label key={k} className="flex items-center justify-between gap-2">
                 {T[k]}
-                <input type="number" min={k === "memMb" ? 128 : 0} step={k === "memMb" ? 128 : 1} value={settings[k]} className={FIELD + " w-20 font-mono text-xs"}
-                  onChange={(e) => {
-                    const r = SettingsSchema.shape[k].safeParse(Number(e.target.value));
-                    if (r.success) updateSettings({ ...settings, [k]: r.data });
-                  }} />
+                <NumField {...LIMITS[k]} value={settings[k]} className={FIELD + " w-20 font-mono text-xs"} onCommit={(n) => updateSettings({ ...settings, [k]: n })} />
               </label>
             ))}
           </div>
@@ -580,6 +635,10 @@ export default function App() {
                 <br />
                 <span className="text-sm text-ink-3">{T.emptyHint}</span>
               </p>
+              <div className="flex justify-center gap-2">
+                <IconBtn icon={FolderOpen} label={T.open} keys={KEYS.open} text className={btn + " border border-line px-3"} onClick={() => void pickFile()} />
+                {newMenu(T.newShort)}
+              </div>
               <RecentList r={recent} onFav={(p) => setRecent((x) => toggleFav(x, p))} onOpen={(p) => void openPath(p)} />
             </div>
           </div>
@@ -638,9 +697,10 @@ function RecentList({ r, onOpen, onFav }: { r: Recent; onOpen: (p: string) => vo
         const fav = r.fav.some((f) => samePath(f, p));
         return (
           <li key={p} className="flex items-center gap-1">
-            <IconBtn icon={Star} label={fav ? T.unfav : T.fav} aria-pressed={fav} className={btn + (fav ? " text-accent" : "")} onClick={() => onFav(p)} />
-            <button type="button" title={p} className="min-w-0 flex-1 truncate rounded-xs px-2 py-1 text-left text-ink hover:bg-sunken" onClick={() => onOpen(p)}>
-              {fileName(p)}
+            <IconBtn icon={Star} label={fav ? T.unfav : T.fav} aria-pressed={fav} className={btn + (fav ? " text-accent! [&_svg]:fill-current" : "")} onClick={() => onFav(p)} />
+            <button type="button" title={p} className="min-w-0 flex-1 rounded-xs px-2 py-1 text-left text-ink hover:bg-sunken" onClick={() => onOpen(p)}>
+              <span className="block truncate">{fileName(p)}</span>
+              <span className="block truncate text-xs text-ink-3">{p.slice(0, -fileName(p).length - 1)}</span>
             </button>
           </li>
         );

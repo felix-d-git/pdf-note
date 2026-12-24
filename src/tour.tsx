@@ -57,7 +57,7 @@ export function Tour({ onEnd }: { onEnd: () => void }) {
       role="dialog"
       aria-modal
       aria-label={T.tourStart}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-bg p-8 text-sm text-ink outline-none"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-bg p-4 text-sm text-ink outline-none"
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Escape") end();
@@ -70,7 +70,7 @@ export function Tour({ onEnd }: { onEnd: () => void }) {
       }}
     >
       {/* Beispiel-Oberfläche: nur Attrappe, keine echten Aktionen */}
-      <div className="flex h-full max-h-[640px] w-full max-w-4xl flex-col overflow-hidden rounded-sm border border-line bg-surface shadow-raised">
+      <div className="flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden rounded-sm border border-line bg-surface shadow-raised">
         <div className="flex items-center gap-1 border-b border-line p-1">
           <div data-tour="0" className="flex items-center gap-1">
             <span className={BTN}><FolderOpen size={18} /></span>
@@ -110,12 +110,10 @@ export function Tour({ onEnd }: { onEnd: () => void }) {
           style={{ left: box.left - pad, top: box.top - pad, width: box.width + 2 * pad, height: box.height + 2 * pad, boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.45)" }}
         />
       )}
-      <div
-        className="fixed w-80 rounded-sm border border-line bg-surface p-3 shadow-raised"
-        style={box ? { left: Math.min(Math.max(8, box.left), innerWidth - 328), top: box.bottom + 160 > innerHeight ? box.top - 160 : box.bottom + 12 } : undefined}
-      >
+      {/* feste Höhe unter der Attrappe: „Weiter" bleibt an seinem Platz und verdeckt nichts; über der Abdunkelung */}
+      <div className="relative flex h-40 w-full max-w-md shrink-0 flex-col rounded-sm border border-line bg-surface p-3 shadow-raised">
         <p className="mb-1 font-semibold">{title} <span className="font-normal text-ink-3">{i + 1}/{steps.length}</span></p>
-        <p className="mb-2 text-ink-2">{text}</p>
+        <p className="min-h-0 flex-1 overflow-y-auto text-ink-2">{text}</p>
         <div className="flex justify-end gap-1">
           <IconBtn icon={X} label={T.tourSkip} onClick={end} />
           <span className="flex-1" />

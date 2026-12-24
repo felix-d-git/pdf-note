@@ -1,5 +1,5 @@
 import { Check, X, type LucideIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentType, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentType, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { T, tip } from "./i18n";
 
 export const BTN = "inline-flex items-center gap-1.5 rounded-xs p-1.5 text-sm text-ink-2 hover:bg-raised hover:text-ink disabled:opacity-40";
@@ -64,6 +64,27 @@ export function useEscape(open: boolean, close: () => void) {
   }, [open]);
 }
 
+/** Zahlenfeld: frei tippen; bei Enter, Fokusverlust und Schließen auf [min, max] begrenzt übernehmen, Esc = alter Wert. */
+export function NumField({ value, min, max, onCommit, ...p }: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "min" | "max"> & { value: number; min: number; max: number; onCommit: (n: number) => void }) {
+  const [draft, setDraft] = useState<string>();
+  const commit = () => {
+    if (draft === undefined) return;
+    setDraft(undefined);
+    const n = Number(draft);
+    if (draft.trim() && Number.isFinite(n)) onCommit(Math.min(max, Math.max(min, Math.round(n))));
+  };
+  // Klick daneben nimmt dem Feld den Fokus nicht (useOutside), erst das Abbauen übernimmt dann
+  const cb = useRef(commit);
+  useEffect(() => void (cb.current = commit));
+  useEffect(() => () => cb.current(), []);
+  // nur mit offener Eingabe: liegt dann über dem Popover, das erst beim nächsten Esc schließt
+  useEscape(draft !== undefined, () => setDraft(undefined));
+  return (
+    <input {...p} type="number" min={min} max={max} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()} />
+  );
+}
+
 /** Popover im Fenster halten: seitlich hineinschieben; ist es höher als der Platz darunter, begrenzen und scrollen. */
 export function useFit(ref: RefObject<HTMLElement | null>, open: unknown) {
   useLayoutEffect(() => {
@@ -120,7 +141,7 @@ export function useOutside(open: boolean, inside: (t: Element) => boolean, close
 }
 
 /** Aufklappmenü hinter einem Symbol; Klick auf einen Eintrag mit `data-close` schließt es. */
-export function Menu({ icon: I, label, keys, panel = "min-w-44 p-1", children }: { icon: LucideIcon; label: string; keys?: string; panel?: string; children: ReactNode }) {
+export function Menu({ icon: I, label, keys, text, panel = "min-w-44 p-1", children }: { icon: LucideIcon; label: string; keys?: string; text?: string; panel?: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   useOutside(open, (t) => !!ref.current?.contains(t), () => ref.current?.removeAttribute("open"));
@@ -140,6 +161,7 @@ export function Menu({ icon: I, label, keys, panel = "min-w-44 p-1", children }:
     >
       <summary className={BTN + " list-none cursor-pointer"} title={tip(label, keys)} aria-label={label}>
         <I size={16} aria-hidden />
+        {text}
       </summary>
       <div ref={pop} className={`absolute left-0 top-full z-20 mt-1 flex flex-col gap-1 rounded-xs border border-line bg-surface text-sm shadow-lg ${panel}`}>
         {children}

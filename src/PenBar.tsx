@@ -83,15 +83,18 @@ export function PenBar({ pens, auto, act, onPick, onEdit, onPens }: {
     if (!next) setOpen(undefined);
   };
   const nth = pens.map((p, i) => pens.slice(0, i).filter((q) => q.kind === p.kind).length);
+  const quick = (i: number) => QUICK.find(([k, n]) => k === pens[i]?.kind && n === nth[i]);
+  /** „Stift 2“, „Marker 4“ … */
+  const name = (i: number) => quick(i)?.[2] ?? `${pens[i]?.kind === "pen" ? T.pen : T.marker} ${(nth[i] ?? 0) + 1}`;
   return (
     <span className="relative inline-flex items-center gap-0.5" title={T.penHint}>
       {pens.map((p, i) => {
-        const q = QUICK.find(([k, n]) => k === p.kind && n === nth[i]);
+        const q = quick(i);
         return (
           <IconBtn
             key={i}
             icon={p.kind === "pen" ? PenGlyph : MarkerGlyph}
-            label={q?.[2] ?? (p.kind === "pen" ? T.pen : T.marker)}
+            label={name(i)}
             keys={q?.[3]}
             draggable
             onDragStart={() => (drag.current = i)}
@@ -115,7 +118,8 @@ export function PenBar({ pens, auto, act, onPick, onEdit, onPens }: {
       })}
       <IconBtn icon={Plus} label={T.penAdd} className={`${btn} px-1`} onClick={() => setAdd({ kind: "pen", color: [0.07, 0.07, 0.07], size: 2.2 })} />
       {open !== undefined && pens[open] && (
-        <div ref={pop} role="dialog" aria-label={T.style} className="absolute left-0 top-full z-30 mt-1 flex w-60 flex-col gap-2 rounded-sm border border-line bg-surface p-3 shadow-raised">
+        <div ref={pop} role="dialog" aria-label={`${name(open)}: ${T.style}`} className="absolute left-0 top-full z-30 mt-1 flex w-60 flex-col gap-2 rounded-sm border border-line bg-surface p-3 shadow-raised">
+          <div className="font-semibold text-ink">{name(open)}</div>
           <PenForm pen={pens[open]} onChange={(n) => { edit(open, n); setOpen(undefined); }} />
           <IconBtn icon={Trash} label={T.penRemove} text onClick={() => edit(open, null)} />
         </div>
