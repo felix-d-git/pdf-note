@@ -19,6 +19,21 @@ pub struct Field {
     pub options: Vec<[String; 2]>,
     pub readonly: bool,
     pub multiline: bool,
+    /// Schriftgröße in pt aus `/DA`; 0 = automatisch
+    pub size: f32,
+}
+
+/// Schriftgröße aus `… /Helv 12 Tf …` (Feld, sonst Formular-Vorgabe).
+fn font_size(doc: &PdfDocument, o: &PdfObject) -> Result<f32, Error> {
+    let da = match o.get_dict_inheritable("DA")? {
+        Some(d) => Some(d),
+        None => doc.catalog()?.get_dict("AcroForm")?.map(|a| a.get_dict("DA")).transpose()?.flatten(),
+    };
+    let Some(da) = da else { return Ok(0.0) };
+    let da = da.as_string()?;
+    let t: Vec<&str> = da.split_whitespace().collect();
+    let size = t.windows(2).rev().find(|w| w[1] == "Tf").and_then(|w| w[0].parse().ok());
+    Ok(size.filter(|s: &f32| s.is_finite() && *s > 0.0).unwrap_or(0.0))
 }
 
 fn kind(w: &PdfWidget) -> Result<Option<&'static str>, Error> {
@@ -81,6 +96,7 @@ pub fn fields(doc: &PdfDocument, index: i32) -> Result<Vec<Field>, String> {
                 options: if matches!(kind, "combo" | "list") { options(&o)? } else { Vec::new() },
                 readonly: w.is_readonly()?,
                 multiline: flags.contains(mupdf::pdf::FieldFlags::MULTILINE),
+                size: font_size(doc, &o)?,
             });
         }
         Ok(out)
@@ -103,10 +119,10 @@ pub fn set(doc: &mut PdfDocument, page: i32, xref: i32, value: &str) -> Result<(
     Ok(())
 }
 
-/// Neues Feld vom Frontend.
-#[derive(Deserialize, Debug, Clone)]
+/// Neues Feld vom Frontend bzw. Vorschlag aus `detect`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct NewField {
-    /// text | check | combo
+    /// text | multiline (mehrzeiliges Textfeld) | check | combo
     pub kind: String,
     pub name: String,
     pub rect: [f32; 4],
@@ -200,10 +216,13 @@ pub fn create(doc: &mut PdfDocument, page: i32, f: &NewField) -> Result<(), Stri
     let [x0, y0, x1, y1] = f.rect;
     check_rect(doc, page, f.rect)?;
     let options: Vec<&str> = f.options.iter().map(|o| o.trim()).filter(|o| !o.is_empty()).collect();
+    // feste Größe wie beim Tippen im Frontend: „automatisch" (0) gerät in hohen Feldern riesig
+    let text_da = format!("/Helv {:.1} Tf 0 g", ((y1 - y0) * 0.7).min(12.0));
     let (ft, ff, da) = match f.kind.as_str() {
-        "text" => ("Tx", 0, "/Helv 0 Tf 0 g"),
+        "text" => ("Tx", 0, text_da.as_str()),
+        "multiline" => ("Tx", 1 << 12, text_da.as_str()),
         "check" => ("Btn", 0, "/ZaDb 0 Tf 0 g"),
-        "combo" if !options.is_empty() => ("Ch", 1 << 17, "/Helv 0 Tf 0 g"),
+        "combo" if !options.is_empty() => ("Ch", 1 << 17, text_da.as_str()),
         "combo" => return Err("Auswahlliste braucht mindestens eine Option".into()),
         _ => return Err("unbekannte Feldart".into()),
     };
