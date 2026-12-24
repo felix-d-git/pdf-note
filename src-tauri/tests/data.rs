@@ -623,6 +623,89 @@ fn formular() {
     assert_eq!(extra.len(), 1, "Zusatzdatei neben der PDF: {extra:?}");
 }
 
+/// Erkennung (#60): Test-PDFs mit echten Feldern → Kopie ohne Felder, Trefferquote gegen die Originalrechtecke
+/// (IoU ≥ 0,5); auf allen übrigen Seiten die Zahl der Vorschläge (dort Fehlvorschläge).
+#[test]
+#[ignore]
+fn formularerkennung() {
+    use pdf_note_lib::{detect::detect, form};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/pdfs");
+    let iou = |a: [f32; 4], b: [f32; 4]| {
+        let i = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+        let area = |r: [f32; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+        i / (area(a) + area(b) - i)
+    };
+    // [Treffer, Soll] je Textfeld / Kästchen
+    let (mut text, mut check) = ([0, 0], [0, 0]);
+    let mut seen = 0;
+    for entry in std::fs::read_dir(&dir).expect("testdata/pdfs/ fehlt") {
+        let src = entry.unwrap().path();
+        if src.extension().is_none_or(|e| e != "pdf") {
+            continue;
+        }
+        let mut doc = PdfDocument::open(src.to_str().unwrap()).unwrap();
+        let name = src.file_name().unwrap().to_string_lossy().into_owned();
+        let (mut pages, mut false_hits) = (0, 0);
+        for i in 0..doc.page_count().unwrap() {
+            seen += 1;
+            let want = form::fields(&doc, i).unwrap();
+            for f in &want {
+                form::delete(&mut doc, i, f.xref).unwrap();
+            }
+            let start = std::time::Instant::now();
+            let found = detect(&doc, i).unwrap();
+            assert!(start.elapsed().as_secs() < 10, "{name} S. {}: zu langsam", i + 1);
+            if want.is_empty() {
+                pages += 1;
+                false_hits += found.len();
+                if !found.is_empty() {
+                    println!("{name} S. {}: {:?}", i + 1, found.iter().map(|f| (&f.kind, &f.name)).collect::<Vec<_>>());
+                }
+                continue;
+            }
+            for f in &want {
+                // Unterschriftszeilen werden bewusst übersprungen
+                if f.name.contains("Unterschrift") || f.name.contains("Signat") {
+                    continue;
+                }
+                let (sum, is_check) = match f.kind {
+                    "text" => (&mut text, false),
+                    "check" | "radio" => (&mut check, true),
+                    _ => continue,
+                };
+                let hit = found.iter().any(|g| (g.kind == "check") == is_check && iou(g.rect, f.rect) >= 0.5);
+                sum[0] += usize::from(hit);
+                sum[1] += 1;
+                if !hit {
+                    println!("{name} S. {} fehlt: {} {} {:?}", i + 1, f.kind, f.name, f.rect);
+                }
+            }
+            println!("{name} S. {}: {} Felder, {} Vorschläge", i + 1, want.len(), found.len());
+        }
+        println!("{name}: {pages} Seiten ohne Felder, {false_hits} Vorschläge dort");
+    }
+    assert!(seen > 0, "keine PDFs in {}", dir.display());
+    assert!(text[0] * 10 >= text[1] * 8 && check[0] * 10 >= check[1] * 9, "Ziel 80 %/90 % verfehlt: {text:?} {check:?}");
+    println!("Textfelder {}/{}, Kästchen {}/{}", text[0], text[1], check[0], check[1]);
+}
+
+/// Mehrere Felder anlegen = ein Undo-Schritt, alles oder nichts.
+#[test]
+#[ignore]
+fn formularfelder_gesammelt() {
+    use pdf_note_lib::{Open, form};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/pdfs");
+    let (mut open, _) = Open::open(dir.join("latex.pdf"), None).unwrap();
+    let f = |name: &str, y: f32| (0, form::NewField { kind: "multiline".into(), name: name.into(), rect: [20.0, y, 200.0, y + 60.0], options: vec![] });
+    assert!(open.form_create(&[f("A", 20.0), f("A", 100.0)]).is_err(), "doppelter Name");
+    assert!(form::fields(open.doc(), 0).unwrap().is_empty(), "halb angelegt");
+    assert_eq!(open.form_create(&[f("A", 20.0), f("B", 100.0)]).unwrap().rev, 1);
+    let fs = form::fields(open.doc(), 0).unwrap();
+    assert!(fs.len() == 2 && fs.iter().all(|f| f.multiline && f.size == 12.0), "{fs:?}");
+    open.load(0).unwrap();
+    assert!(form::fields(open.doc(), 0).unwrap().is_empty());
+}
+
 /// Notizbuch an jeder Test-PDF: Vorlagenseiten + Markdown-Seite + Lesezeichen anhängen, speichern, neu öffnen.
 /// Original-Seiten unverändert, vorhandene Gliederung bleibt beim Neuschreiben gleich, keine Zusatzdatei.
 #[test]

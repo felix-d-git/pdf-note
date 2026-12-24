@@ -1,3 +1,4 @@
+pub mod detect;
 pub mod form;
 pub mod nav;
 pub mod notebook;
@@ -112,6 +113,15 @@ impl Open {
 
     pub fn page_op(&mut self, op: &pdf::PageOp) -> Result<PageState, String> {
         self.apply(|d| pdf::page_op(d, op))
+    }
+
+    /// Mehrere Felder (Seite, Feld) in einem Undo-Schritt; ein Fehler → keines.
+    pub fn form_create(&mut self, fields: &[(i32, form::NewField)]) -> Result<PageState, String> {
+        if fields.is_empty() {
+            return Err("keine Felder".into());
+        }
+        // ponytail: `create` liest je Feld alle Feldnamen des Dokuments; bündeln, wenn große PDFs haken
+        self.apply(|d| fields.iter().try_for_each(|(page, f)| form::create(d, *page, f)).map(|()| pdf::OpResult::default()))
     }
 
     /// Eine Änderung = ein Undo-Stand. Bei Fehler oder Panik kann das Dokument halb geändert sein
@@ -362,6 +372,17 @@ async fn form_fields(w: tauri::State<'_, Worker>, id: u32, index: i32) -> Result
     w.run(move |d| form::fields(&doc(d, id)?.doc, index)).await
 }
 
+/// Vorschläge für Formularfelder einer Seite; schreibt nichts.
+#[tauri::command]
+async fn form_detect(w: tauri::State<'_, Worker>, id: u32, index: i32) -> Result<Vec<form::NewField>, String> {
+    w.run(move |d| detect::detect(&doc(d, id)?.doc, index)).await
+}
+
+#[tauri::command]
+async fn form_create(w: tauri::State<'_, Worker>, id: u32, fields: Vec<(i32, form::NewField)>) -> Result<PageState, String> {
+    w.run(move |d| doc(d, id)?.form_create(&fields)).await
+}
+
 /// Neue Notiz-PDF anlegen (danach öffnet das Frontend sie als Tab).
 #[tauri::command]
 async fn new_pdf(path: PathBuf) -> Result<(), String> {
@@ -466,7 +487,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing])
+        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, form_detect, form_create, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing])
         .run(tauri::generate_context!())
         .expect("Tauri-Start fehlgeschlagen");
 }
