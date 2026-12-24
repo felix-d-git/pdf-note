@@ -106,8 +106,9 @@ const DE: Chapter[] = [
   { id: "forms", icon: ClipboardPen, title: "Formulare", lines: [
     "Formularfelder sind in jedem Werkzeug farbig hinterlegt (grau = schreibgeschützt, blasser = ausgefüllt; nur auf dem Bildschirm, nicht in PDF oder Druck). Zeiger darüber oder Tab zeigt die Erklärung; ein Klick mit Auswahl/Text legt dort kein Textfeld an.",
     "Vorhandene Formularfelder mit dem Formular-Werkzeug (O) direkt ausfüllen; Strg+S speichert auch aus dem Feld.",
-    [ClipboardPen, "Formular-Werkzeug (O): Rechteck aufziehen → neues Feld (Text, Kontrollkästchen, Auswahlliste). Einfacher Klick legt das Feld in Standardgröße an (Textfeld 60 × 8 mm, Kontrollkästchen 5 × 5 mm)."],
-    "Feld anklicken → Rahmen mit 8 Griffen: an Ecke/Kante ziehen ändert die Größe, Vier-Pfeil daneben verschiebt, Papierkorb (oder Entf bei Kästchen/Listen) löscht. Jeder Schritt lässt sich mit Strg+Z zurücknehmen.",
+    [ClipboardPen, "Das Formular-Werkzeug füllt standardmäßig nur aus: Klick auf ein Kästchen setzt den Haken, Klick ins Leere tut nichts. Schalter „Felder bearbeiten“: Rechteck aufziehen → neues Feld (Text, Kontrollkästchen, Auswahlliste)."],
+    "„Formularfelder erkennen“ (Formular-Werkzeug oder Seiten-Menü; diese Seite oder ganzes Dokument) schlägt Felder gestrichelt vor: anklicken, um Name, Art oder Größe zu ändern, zu übernehmen oder abzulehnen. „Alle übernehmen“ ist ein Undo-Schritt. Ändert sich die PDF, verfallen die Vorschläge.",
+    "Beim Bearbeiten: Feld anklicken → Rahmen mit 8 Griffen: an Ecke/Kante ziehen ändert die Größe, Vier-Pfeil daneben verschiebt, Papierkorb (oder Entf bei Kästchen/Listen) löscht. Jeder Schritt lässt sich mit Strg+Z zurücknehmen.",
   ] },
   { id: "save", icon: FileOutput, title: "Speichern und Speichern unter", lines: [
     [Save, "Speichern (Strg+S) schreibt in dieselbe PDF; verschlüsselte PDFs bleiben verschlüsselt."],
@@ -223,8 +224,9 @@ const EN: Chapter[] = [
   { id: "forms", icon: ClipboardPen, title: "Forms", lines: [
     "Form fields are highlighted in every tool (grey = read-only, fainter = filled; on screen only, not in the PDF or print). Hover or Tab shows an explanation; a click with select/text does not create a text box there.",
     "Fill in existing form fields directly with the form tool (O); Ctrl+S also saves from inside a field.",
-    [ClipboardPen, "Form tool (O): drag a rectangle → new field (text, check box, drop-down list). A single click creates the field at default size (text field 60 × 8 mm, check box 5 × 5 mm)."],
-    "Click a field → frame with 8 handles: drag a corner/edge to resize, the four-way arrow next to it moves, the bin (or Delete on boxes/lists) deletes. Ctrl+Z undoes every step.",
+    [ClipboardPen, "The form tool only fills in by default: clicking a box ticks it, clicking empty space does nothing. Switch “Edit fields” on to drag a rectangle → new field (text, check box, drop-down list)."],
+    "“Detect form fields” (form tool or pages menu; this page or whole document) suggests fields with dashed outlines: click one to change name, type or size, accept or reject it. “Accept all” is one undo step. Suggestions are dropped when the PDF changes.",
+    "While editing: click a field → frame with 8 handles: drag a corner/edge to resize, the four-way arrow next to it moves, the bin (or Delete on boxes/lists) deletes. Ctrl+Z undoes every step.",
   ] },
   { id: "save", icon: FileOutput, title: "Save and Save as", lines: [
     [Save, "Save (Ctrl+S) writes into the same PDF; encrypted PDFs stay encrypted."],

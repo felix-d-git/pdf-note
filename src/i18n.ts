@@ -27,13 +27,18 @@ const de = {
   search: "Suchen", searchClose: "Suche schließen", linkTarget: "Ziel anklicken (Esc bricht ab)",
   pages: "Seiten", marks: "Lesezeichen", markAdd: "Lesezeichen auf aktuelle Seite", toCurrent: "Zur aktuellen Seite", up: "Nach oben", down: "Nach unten",
   outdent: "Ausrücken", indent: "Einrücken", markTarget: "Ziel = aktuelle Seite", del: "Löschen", noMarks: "Keine Lesezeichen",
-  cancel: "Abbrechen", apply: "Übernehmen", done: "Fertig", preview: "Vorschau", title: "Titel", moreTools: "Weitere Werkzeuge",
+  cancel: "Abbrechen", apply: "Übernehmen", done: "Fertig", preview: "Vorschau", title: "Titel",
+  editFields: "Felder bearbeiten", detect: "Formularfelder erkennen", detectPage: "Felder erkennen: diese Seite", detectAll: "Felder erkennen: ganzes Dokument",
+  noFields: "Keine Felder gefunden", accept: "Übernehmen", reject: "Ablehnen", acceptAll: (n: number) => `Alle übernehmen (${n})`, discardAll: "Vorschläge verwerfen",
+  proposal: (name: string) => `Vorschlag „${name}“`, fieldKind: "Feldart",
+  height: "Höhe",
+  fieldKinds: { text: "Textfeld", multiline: "Mehrzeiliger Text", check: "Kontrollkästchen" }, moreTools: "Weitere Werkzeuge",
   fieldHint: (k: "text" | "check" | "radio" | "combo" | "list" | "sig", name: string, ro: boolean) => {
     const kind = { text: "Text", check: "Kontrollkästchen", radio: "Optionsfeld", combo: "Auswahlliste", list: "Liste", sig: "Signatur" }[k];
     const how = k === "sig" ? "zum Unterschreiben „Unterschrift“ im Plus-Menü wählen und auf das Feld klicken."
       : ro ? "schreibgeschützt, lässt sich nicht ändern."
       : { text: "zum Ausfüllen Formular-Werkzeug (O) wählen und hineinklicken.", check: "mit Formular-Werkzeug (O) anklicken zum Ankreuzen.", radio: "mit Formular-Werkzeug (O) anklicken zum Auswählen.", combo: "mit Formular-Werkzeug (O) einen Eintrag wählen.", list: "mit Formular-Werkzeug (O) einen Eintrag wählen." }[k]
-        + " Dort ändern Griffe Größe/Lage, der Papierkorb löscht das Feld.";
+        + " Mit „Felder bearbeiten“ ändern Griffe Größe/Lage, der Papierkorb löscht das Feld.";
     return `Formularfeld (${kind})${name ? ` „${name}“` : ""} – ${how}`;
   },
   cut: "Ausschneiden", copy: "Kopieren", paste: "Einfügen", front: "Nach vorn", back: "Nach hinten",
@@ -124,13 +129,18 @@ const en: Strings = {
   search: "Search", searchClose: "Close search", linkTarget: "Click the target (Esc cancels)",
   pages: "Pages", marks: "Bookmarks", markAdd: "Bookmark current page", toCurrent: "Go to current page", up: "Move up", down: "Move down",
   outdent: "Outdent", indent: "Indent", markTarget: "Target = current page", del: "Delete", noMarks: "No bookmarks",
-  cancel: "Cancel", apply: "Apply", done: "Done", preview: "Preview", title: "Title", moreTools: "More tools",
+  cancel: "Cancel", apply: "Apply", done: "Done", preview: "Preview", title: "Title",
+  editFields: "Edit fields", detect: "Detect form fields", detectPage: "Detect fields: this page", detectAll: "Detect fields: whole document",
+  noFields: "No fields found", accept: "Accept", reject: "Reject", acceptAll: (n: number) => `Accept all (${n})`, discardAll: "Discard suggestions",
+  proposal: (name: string) => `Suggestion “${name}”`, fieldKind: "Field type",
+  height: "Height",
+  fieldKinds: { text: "Text field", multiline: "Multi-line text", check: "Check box" }, moreTools: "More tools",
   fieldHint: (k: "text" | "check" | "radio" | "combo" | "list" | "sig", name: string, ro: boolean) => {
     const kind = { text: "text", check: "check box", radio: "radio button", combo: "drop-down", list: "list", sig: "signature" }[k];
     const how = k === "sig" ? "to sign, choose “Signature” in the plus menu and click the field."
       : ro ? "read-only, cannot be changed."
       : { text: "to fill it in, choose the form tool (O) and click inside.", check: "click it with the form tool (O) to tick it.", radio: "click it with the form tool (O) to select it.", combo: "pick an entry with the form tool (O).", list: "pick an entry with the form tool (O)." }[k]
-        + " There, handles resize/move it and the bin deletes it.";
+        + " With “Edit fields”, handles resize/move it and the bin deletes it.";
     return `Form field (${kind})${name ? ` “${name}”` : ""} – ${how}`;
   },
   cut: "Cut", copy: "Copy", paste: "Paste", front: "Bring forward", back: "Send backward",
