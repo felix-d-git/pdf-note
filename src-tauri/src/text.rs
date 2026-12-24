@@ -4,9 +4,9 @@
 //! Zeichen haben → 2. eingebettete URW-Base-14-Ersatzschrift (passend Serif/Sans/Mono, Fett/Kursiv) + Hinweis.
 use crate::orig::{contents, mul};
 use mupdf::pdf::{PdfDocument, PdfObject, PdfPage, PdfRedactImageMethod, PdfRedactLineArtMethod, PdfRedactOptions, PdfRedactTextMethod};
-use mupdf::{Error, Font, Matrix, Rect, Size, TextPageFlags};
+use mupdf::{Colorspace, Error, Font, Matrix, Rect, Size, TextPageFlags};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Eine Textzeile in App-Koordinaten (pt, Ursprung oben links).
 #[derive(Debug, Clone)]
@@ -87,7 +87,8 @@ fn lines(page: &PdfPage) -> Result<Vec<Line>, Error> {
             let main = chars.iter().find(|c| c.font().is_some_and(|f| font_name(f.name()) == font)).unwrap_or(first);
             let style = main.font().map_or([false; 4], |f| {
                 let (serif, mono) = family(&font, f.is_serif(), f.is_monospaced());
-                [serif, mono, f.is_bold(), f.is_italic()]
+                let (bold, italic) = weight(&font, f.is_bold(), f.is_italic());
+                [serif, mono, bold, italic]
             });
             let argb = main.argb();
             let ch = |s: u32| ((argb >> s) & 0xff) as f32 / 255.0;
@@ -160,6 +161,18 @@ fn family(name: &str, serif: bool, mono: bool) -> (bool, bool) {
         return (false, false);
     }
     (serif || has(&["roman", "times", "serif", "libertine", "georgia", "garamond", "cambria", "palatino", "book"]), false)
+}
+
+/// Fett/Kursiv: Flags der Schrift oder Fontname (viele TeX-/Subset-Schriften setzen die Flags nicht).
+fn weight(name: &str, bold: bool, italic: bool) -> (bool, bool) {
+    let n = name.to_lowercase();
+    let has = |l: &[&str]| l.iter().any(|k| n.contains(k));
+    // Libertine/Biolinum: Schnitt steht als Kürzel am Ende (…TB, …TI, …TBI, …TBO)
+    let tex = n.starts_with("lin").then(|| n.rsplit_once('t').map_or("", |(_, s)| s)).unwrap_or("");
+    (
+        bold || has(&["bold", "black", "heavy", "cmbx"]) || tex.starts_with('b'),
+        italic || has(&["italic", "oblique", "cmti", "cmsl"]) || matches!(tex, "i" | "o" | "bi" | "bo"),
+    )
 }
 
 /// Listenpunkt am Zeilenanfang → eigener Absatz, auch bei gleichem Abstand.
@@ -237,7 +250,7 @@ pub enum Family {
 }
 
 /// Änderung an Absatz `para` (Reihenfolge wie `paragraphs`): neuer Text (leer = löschen), Verschiebung in pt,
-/// optional andere Größe/Schrift (dann immer Ersatzschrift), Breite (Umbruch, pt) und Farbe (0…1).
+/// optional andere Größe/Schrift (andere Schrift → immer Ersatzschrift), Breite (Umbruch, pt) und Farbe (0…1).
 #[derive(Deserialize, Debug, Clone, Default)]
 pub struct TextEdit {
     pub para: usize,
@@ -305,6 +318,11 @@ fn decode_font(font: &PdfObject) -> Result<HashMap<char, (Vec<u8>, f32)>, Error>
     }
     // Leerzeichen hat oft Breite > 0, Glyphen ohne Breite fehlen meist im Subset
     codes.retain(|&(_, w)| w > 0.0);
+    // Teilschrift mit eigener Kodierung ohne Basis (TeX): nur die aufgeführten Codes gehören dazu – die übrigen
+    // fielen auf die eingebaute Kodierung zurück und zeigten eine andere Glyphe, als ToUnicode behauptet
+    if let Some(listed) = listed_codes(font)? {
+        codes.retain(|(c, _)| listed.contains(c));
+    }
     if codes.is_empty() {
         return Ok(HashMap::new());
     }
@@ -332,7 +350,14 @@ fn decode_font(font: &PdfObject) -> Result<HashMap<char, (Vec<u8>, f32)>, Error>
 
     let mut hits: Vec<Vec<char>> = vec![Vec::new(); codes.len()];
     let page = d.load_page(0)?;
-    let is_type1 = subtype != b"TrueType" && !two;
+    // Glyph muss wirklich vorhanden sein: Feld im gerenderten Bild nicht leer. (`Font::encode_character` taugt dafür
+    // nicht: bei Type1 fragt es die eingebaute Kodierung ab → ä, ö, ü, ß und Sonderziffern galten als fehlend)
+    let pix = page.to_pixmap(&Matrix::IDENTITY, &Colorspace::device_gray(), false, true)?;
+    let (pw, ph, stride) = (pix.width() as usize, pix.height() as usize, pix.stride() as usize);
+    let drawn = |i: usize| {
+        let (x, base) = (i % COLS * 20 + 10, i / COLS * 20 + 20);
+        (base - 12..(base + 5).min(ph)).any(|y| (x - 3..(x + 15).min(pw)).any(|x| pix.samples()[y * stride + x] < 250))
+    };
     for b in page.to_text_page(TextPageFlags::CLIP)?.blocks() {
         for l in b.lines() {
             for c in l.chars() {
@@ -340,9 +365,7 @@ fn decode_font(font: &PdfObject) -> Result<HashMap<char, (Vec<u8>, f32)>, Error>
                 let (col, row) = (((o.x - 10.0) / 20.0).round(), ((o.y - 20.0) / 20.0).round());
                 let i = row as usize * COLS + col as usize;
                 let Some(ch) = c.char() else { continue };
-                // Type1-Subset: Glyph muss wirklich vorhanden sein (Glyphnamen-Charmap von FreeType)
-                let present = !is_type1 || ch == ' ' || c.font().is_some_and(|f| f.encode_character(ch as i32).is_ok_and(|g| g > 0));
-                if col >= 0.0 && row >= 0.0 && i < hits.len() && present {
+                if col >= 0.0 && row >= 0.0 && i < hits.len() && (ch == ' ' || drawn(i)) {
                     hits[i].push(ch);
                 }
             }
@@ -357,6 +380,27 @@ fn decode_font(font: &PdfObject) -> Result<HashMap<char, (Vec<u8>, f32)>, Error>
         }
     }
     Ok(map)
+}
+
+/// Codes aus `/Differences`, wenn sie die ganze Kodierung einer Type1-Teilschrift sind; sonst `None` (alle gelten).
+fn listed_codes(font: &PdfObject) -> Result<Option<HashSet<u32>>, Error> {
+    let subset = base_font(font).map(|n| font_name(&n) != n)?;
+    let Some(enc) = font.get_dict("Encoding")? else { return Ok(None) };
+    let enc = enc.resolve()?.unwrap_or(enc);
+    let (true, true) = (subset, enc.is_dict()?) else { return Ok(None) };
+    let (None, Some(diff)) = (enc.get_dict("BaseEncoding")?, enc.get_dict("Differences")?) else { return Ok(None) };
+    let mut out = HashSet::new();
+    let mut code = 0u32;
+    for i in 0..diff.len()? as i32 {
+        let Some(v) = diff.get_array(i)? else { continue };
+        if v.is_number()? {
+            code = v.as_int()?.max(0) as u32;
+        } else {
+            out.insert(code);
+            code = code.saturating_add(1);
+        }
+    }
+    Ok(Some(out))
 }
 
 fn base_font(font: &PdfObject) -> Result<String, Error> {
@@ -495,6 +539,10 @@ pub(crate) struct SetLine {
     pub(crate) base: f32,
 }
 
+/// Blocksatz: größter Wortabstand als Vielfaches des normalen Leerzeichens. Darüber fällt die Lücke deutlich auf
+/// (≈ 0,6 em statt 0,25 em; Satzprogramme erlauben etwa das 1,3- bis 2-Fache) → die Zeile bleibt linksbündig.
+const MAX_GAP: f32 = 2.5;
+
 /// Umbruch: Zeilenbreite `width`, erste Zeile um `indent` eingerückt; `\n` erzwingt Umbruch.
 /// Blocksatz verteilt den Rest auf die Wortabstände (nicht in der letzten Zeile eines Absatzes).
 pub(crate) fn reflow(text: &str, width: f32, indent: f32, space: f32, justify: bool, measure: impl Fn(&str) -> f32) -> Vec<(Vec<String>, f32, f32)> {
@@ -512,7 +560,8 @@ pub(crate) fn reflow(text: &str, width: f32, indent: f32, space: f32, justify: b
             let ind = if out.is_empty() { indent } else { 0.0 };
             if !cur.is_empty() && ind + w + space + ww > width {
                 let slack = width - ind - w;
-                let gap = if justify && cur.len() > 1 { space + slack / (cur.len() - 1) as f32 } else { space };
+                let stretched = space + slack / (cur.len().max(2) - 1) as f32;
+                let gap = if justify && cur.len() > 1 && stretched <= MAX_GAP * space { stretched } else { space };
                 out.push((std::mem::take(&mut cur), gap, ind));
                 w = 0.0;
             }
@@ -636,9 +685,10 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
     let mut missing = Vec::new();
     let page = doc.load_pdf_page(index).map_err(err)?;
     let first = &p.lines[0];
-    let orig = match (e.font, e.size) {
-        (None, None) => original_fonts(&page, &p.font, text).map_err(err)?,
-        _ => None,
+    // nur andere Größe: die Originalschrift lässt sich skalieren
+    let orig = match e.font {
+        None => original_fonts(&page, &p.font, text).map_err(err)?,
+        Some(_) => None,
     };
     let fonts = match orig {
         Some(f) => f,
@@ -646,7 +696,7 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
             let [serif, mono, bold, italic] = first.style;
             let fam = e.font.unwrap_or(if mono { Family::Mono } else if serif { Family::Serif } else { Family::Sans });
             let name = SUBSTITUTES[fam as usize][bold as usize + 2 * italic as usize];
-            if e.font.is_none() && e.size.is_none() {
+            if e.font.is_none() {
                 notes.push(format!("Ersatzschrift {name}: Originalschrift hat nicht alle Zeichen"));
             }
             substitute(doc, &page, name, text, &mut missing).map_err(err)?
@@ -771,14 +821,39 @@ mod tests {
     }
 
     #[test]
+    fn blocksatz_ohne_riesige_luecken() {
+        // Lücke 3 = 3 × Leerzeichen > MAX_GAP → linksbündig; 2 × bleibt Blocksatz
+        let len = |w: &str| w.len() as f32;
+        assert_eq!(reflow("aa b cccc", 6.0, 0.0, 1.0, true, len)[0].1, 3.0 - 2.0);
+        assert_eq!(reflow("aa bb cccc", 6.0, 0.0, 1.0, true, len)[0].1, 2.0);
+    }
+
+    #[test]
+    fn schnitt_aus_name_und_flags() {
+        assert_eq!(weight("LinLibertineT", false, false), (false, false));
+        assert_eq!(weight("LinLibertineTB", false, false), (true, false));
+        assert_eq!(weight("LinBiolinumTBO", false, false), (true, true));
+        assert_eq!(weight("LinLibertineTI", false, false), (false, true));
+        assert_eq!(weight("Arial-BoldItalicMT", false, false), (true, true));
+        assert_eq!(weight("Unbekannt", true, true), (true, true));
+    }
+
+    #[test]
+    fn nur_groesse_behaelt_originalschrift() {
+        let mut d = doc_with(PAGE);
+        assert_eq!(edit(&mut d, 0, &TextEdit { size: Some(10.0), ..edit_of(1, "Zweiter Absatz") }).unwrap(), None);
+        assert!(paragraphs(&d, 0).unwrap().iter().all(|p| p.font == "Helvetica"));
+    }
+
+    #[test]
     fn umbruch_und_blocksatz() {
         let r = reflow("aa bb cc dd\nee", 5.0, 0.0, 1.0, true, |w| w.len() as f32);
         let words: Vec<_> = r.iter().map(|l| l.0.join(" ")).collect();
         assert_eq!(words, ["aa bb", "cc dd", "ee"]);
         // Blocksatz: Rest 0 bei 5 = 2+1+2; mit Einzug 1 passt nur ein Wort in Zeile 1
         assert_eq!(r[0].1, 1.0);
-        let r = reflow("aa b cc", 6.0, 0.0, 1.0, true, |w| w.len() as f32);
-        assert_eq!((r[0].0.len(), r[0].1), (2, 3.0), "Lücke streckt auf volle Breite");
+        let r = reflow("aa bb cc", 6.0, 0.0, 1.0, true, |w| w.len() as f32);
+        assert_eq!((r[0].0.len(), r[0].1), (2, 2.0), "Lücke streckt auf volle Breite");
         assert_eq!(r[1].1, 1.0, "letzte Zeile nicht gestreckt");
         assert_eq!(reflow("aa bb", 5.0, 1.0, 1.0, false, |w| w.len() as f32).len(), 2);
     }

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { imageOf, pageKey, subscribe, thumbKey, THUMB_W } from "./render";
 import { z } from "zod";
 import {
-  autoLayerFor, box, caretAt, drawItems, fixedWidth, FONT, hitTest, IMAGE_LOADED, inPolygon, isPara, lineHeight, makeSpace, MARKER_OPACITY, moveItem, newId, PARA0, recognize, rotateItem, dragShape,
+  autoLayerFor, box, caretAt, corner, localPoint, refit, drawItems, fixedWidth, FONT, hitTest, IMAGE_LOADED, inPolygon, isPara, lineHeight, makeSpace, MARKER_OPACITY, moveItem, newId, PARA0, recognize, rotateItem, dragShape,
   constrain, cutStroke, rotMatrix, scaleItem, shapeProps, scaleMatrix, smoothPt, layerOf, STROKES, TAGS, textRect, unionBox, type Crop, type InkPoint, type Item, type Layer, type Preset, type Rgb, type ShapeKind, type ShapeOpts, type Tag,
 } from "./ink";
 import { BetweenHorizontalStart, Check, CircleAlert, CircleHelp, ListTodo, ClipboardPaste, Copy, Crop as CropIcon, ImagePlus, RotateCw, Scissors, SendToBack, BringToFront, Move, SlidersHorizontal, SquareX, Trash, Type, X, type LucideIcon } from "lucide-react";
@@ -274,12 +274,12 @@ export type Cmd = "cut" | "copy" | "paste" | "delete" | "front" | "back" | "imag
 export const TAG_ICON: Record<Tag, LucideIcon> = { important: CircleAlert, question: CircleHelp, task: ListTodo };
 
 /** Griffleiste oben (verschieben, Klick wählt als Objekt) + Breitengriff rechts; Attributwert = Id/Absatz */
-const grips = (grip: string, width: string, id: number) => (
+const grips = (grip: string, width: string, id: number, sized = true) => (
   <>
     <span {...{ [`data-${grip}`]: id }} title={T.move}
       className="pointer-events-auto absolute -top-2.5 left-0 h-2 w-full cursor-move rounded-xs bg-accent/50" />
-    <span {...{ [`data-${width}`]: id }} title={T.width}
-      className="pointer-events-auto absolute top-0 -right-2 h-full w-1.5 cursor-ew-resize rounded-xs bg-accent/50 before:absolute before:top-1/2 before:-right-4 before:-left-0.5 before:h-full before:min-h-6 before:-translate-y-1/2 before:content-['']" />
+    {sized && <span {...{ [`data-${width}`]: id }} title={T.width}
+      className="pointer-events-auto absolute top-0 -right-2 h-full w-1.5 cursor-ew-resize rounded-xs bg-accent/50 before:absolute before:top-1/2 before:-right-4 before:-left-0.5 before:h-full before:min-h-6 before:-translate-y-1/2 before:content-['']" />}
   </>
 );
 
@@ -606,8 +606,8 @@ export function PageView(p: PageProps) {
   });
   /** Textfeld öffnen, Cursor an die Klickstelle; Ziehen markiert weiter (`fsel`) */
   const openText = (e: React.PointerEvent, it: Item, x: number, y: number) => {
-    const { x0, y0, x1 } = box(it);
-    const k = caretAt(it.text, it.size, x1 - x0, x - x0, y - y0, measurer(it.size));
+    const { x0, x1 } = box({ ...it, rot: 0 });
+    const k = caretAt(it.text, it.size, x1 - x0, ...localPoint(it, x, y), measurer(it.size));
     const ctx = ctx2d();
     caret.current = [k, k];
     textDown.current = true;
@@ -881,8 +881,8 @@ export function PageView(p: PageProps) {
         c.dy = Math.min(Math.max(0, y - c.y), MAX_PAGE_H - size[1]);
         break;
       case "fsel": {
-        const { x0, y0, x1 } = box(c.it);
-        const b = caretAt(c.it.text, c.it.size, x1 - x0, x - x0, y - y0, measurer(c.it.size));
+        const { x0, x1 } = box({ ...c.it, rot: 0 });
+        const b = caretAt(c.it.text, c.it.size, x1 - x0, ...localPoint(c.it, x, y), measurer(c.it.size));
         ta.current?.setSelectionRange(Math.min(c.a, b), Math.max(c.a, b), b < c.a ? "backward" : "forward");
         return;
       }
@@ -1063,9 +1063,8 @@ export function PageView(p: PageProps) {
     if (keep) p.onSelect(index, [item.id]);
     if (text === item.text) return;
     const ctx = ctx2d();
-    const { x0, y0 } = box(item);
-    const points = ctx ? textRect(ctx, text, item.size, x0, y0, fixed) : item.points;
-    const next = { ...item, text, points };
+    const { x0, y0 } = box({ ...item, rot: 0 });
+    const next = ctx ? refit({ ...item, text }, textRect(ctx, text, item.size, x0, y0, fixed)) : { ...item, text };
     if (isNew) p.onAdd(next);
     else p.onReplace([next]);
   };
@@ -1125,8 +1124,8 @@ export function PageView(p: PageProps) {
     p.onReplace(sel.filter((it) => it.id >= 0 && it.kind !== "image").map((it) => {
       const n = { ...it, ...f };
       if (it.kind !== "text" || !ctx?.measureText) return n;
-      const { x0, y0 } = box(it);
-      return { ...n, points: textRect(ctx, n.text, n.size, x0, y0, fixedWidth(ctx, it)) };
+      const { x0, y0 } = box({ ...it, rot: 0 });
+      return refit(n, textRect(ctx, n.text, n.size, x0, y0, fixedWidth(ctx, it)));
     }));
   };
   // natives `change` (Loslassen/Schließen/Enter) statt Reacts `input`: ein Undo-Schritt je Änderung, nicht je Mausbewegung
@@ -1386,7 +1385,8 @@ export function PageView(p: PageProps) {
           return (
             <div key={`t${it.id}`} className="pointer-events-none absolute border border-accent/40"
               style={{ left: b.x0 * zoom - 1, top: b.y0 * zoom - 1, width: (b.x1 - b.x0) * zoom + 2, height: (b.y1 - b.y0) * zoom + 2 }}>
-              {grips("tgrip", "twidth", it.id)}
+              {/* gedreht: kein Breitengriff (zöge in Seitenachsen) */}
+              {grips("tgrip", "twidth", it.id, !it.rot)}
             </div>
           );
         })}
@@ -1612,11 +1612,11 @@ export function PageView(p: PageProps) {
       })()}
       {/* Textfeld: wächst mit dem Text oder bricht bei fester Breite um (wie MuPDF beim Speichern) */}
       {edit && (() => {
-        const { x0, y0 } = box(edit.item);
+        const [x0, y0] = corner(edit.item);
         const fs = edit.item.size * zoom;
         return (
-          <div key={edit.item.id} className="absolute" style={{ left: x0 * zoom, top: y0 * zoom }}>
-            {grips("tgrip", "twidth", edit.item.id)}
+          <div key={edit.item.id} className="absolute" style={{ left: x0 * zoom, top: y0 * zoom, transform: `rotate(${edit.item.rot ?? 0}deg)`, transformOrigin: "0 0" }}>
+            {grips("tgrip", "twidth", edit.item.id, !edit.item.rot)}
             <textarea
               ref={taRef}
               defaultValue={edit.text ?? edit.item.text}

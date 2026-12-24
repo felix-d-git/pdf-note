@@ -1227,3 +1227,18 @@ fn tempo_messung() {
     drop(open);
     let _ = std::fs::remove_file(tmp);
 }
+
+/// LaTeX-Teilschrift (Type1, eigene Kodierung): Umlaute, ß und Mediävalziffern gelten als vorhanden → keine Ersatzschrift.
+#[test]
+#[ignore]
+fn originalschrift_bei_teilschrift() {
+    use pdf_note_lib::text::{edit, paragraphs, TextEdit};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/pdfs");
+    let mut doc = pdf::open(&dir.join("folien.pdf")).expect("testdata/pdfs/ fehlt");
+    let wanted = |s: &str| s.chars().any(|c| "äöüß".contains(c)) || s.chars().any(|c| c.is_ascii_digit());
+    let (page, i, p) = (0..8)
+        .find_map(|n| paragraphs(&doc, n).unwrap().into_iter().enumerate().find(|(_, p)| p.font.contains("FiraSans") && wanted(&p.text)).map(|(i, p)| (n, i, p)))
+        .expect("Absatz mit Umlaut/Ziffer");
+    let change = TextEdit { para: i, text: p.text.clone(), dy: 1.0, ..Default::default() };
+    assert_eq!(edit(&mut doc, page, &change).unwrap(), None, "{}", p.text);
+}
