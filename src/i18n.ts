@@ -70,6 +70,11 @@ const de = {
   openNotFound: (f: string) => `„${f}" wurde nicht gefunden.`,
   openDenied: (f: string) => `Zugriff auf „${f}" verweigert.`,
   openFailed: (f: string, why: string) => `„${f}" konnte nicht geöffnet werden: ${why}`,
+  // Rückmeldungen aus dem Backend
+  undoCut: "Speichergrenze erreicht: Ältere Schritte lassen sich nicht mehr rückgängig machen.",
+  ocrCancel: "Texterkennung abbrechen", ocrCancelled: "Texterkennung abgebrochen",
+  insertEncrypted: (f: string) => `„${f}" ist passwortgeschützt und kann nicht eingefügt werden.`,
+  saveDenied: (f: string) => `„${f}" ist schreibgeschützt oder der Zugriff wurde verweigert. Die Änderungen sind noch nicht gespeichert – bitte an anderem Ort speichern.`,
 };
 export type Strings = typeof de;
 
@@ -144,6 +149,11 @@ const en: Strings = {
   openNotFound: (f: string) => `"${f}" was not found.`,
   openDenied: (f: string) => `Access to "${f}" was denied.`,
   openFailed: (f: string, why: string) => `Could not open "${f}": ${why}`,
+  // Feedback from the backend
+  undoCut: "Memory limit reached: older steps can no longer be undone.",
+  ocrCancel: "Cancel text recognition", ocrCancelled: "Text recognition cancelled",
+  insertEncrypted: (f: string) => `"${f}" is password protected and cannot be inserted.`,
+  saveDenied: (f: string) => `"${f}" is read-only or access was denied. Your changes are not saved yet – please save to another location.`,
 };
 
 export const STRINGS = { de, en };

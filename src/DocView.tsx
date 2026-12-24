@@ -31,12 +31,14 @@ import { anchorShift, clampZoom, fitZoom, parseZoom, wheelFactor } from "./zoom"
 import { formulas, type Formula } from "./math";
 import { MdEditor } from "./MdEditor";
 import { setView } from "./render";
+import { accessDenied } from "./openError";
 
 const Sizes = z.array(z.tuple([z.number().positive(), z.number().positive()])).min(1);
 export const PageState = z.object({
   sizes: Sizes, rev: z.number().int().nonnegative(), inserted: z.number().int().nonnegative(), items: z.array(ItemData),
   warning: z.string().nullish(),
 });
+const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const WHEEL_MS = 150;
 /** Seiten-Zwischenablage liegt im Backend (für alle Tabs); hier nur, ob etwas drin ist */
 let pageClip = false;
@@ -180,9 +182,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   const optsPop = useRef<HTMLDivElement>(null);
   // Klick daneben schließt
   useOutside(!!optsFor, (t) => !!optsPop.current?.contains(t), () => setOptsFor(undefined));
+  useFit(optsPop, optsFor);
   const [selection, setSelection] = useState<{ page: number; ids: number[] }>({ page: -1, ids: [] });
   const [current, setCurrent] = useState(0);
-  useFit(optsPop, optsFor);
   const [jump, setJump] = useState("");
   /** Meldung als Toast; weg bei ✕, nach 6 s, bei Undo/Redo und bei der nächsten erfolgreichen Änderung */
   const [error, setError] = useState<string>();
@@ -213,8 +215,10 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   /** Adresse, die nach Rückfrage im Standard-Browser geöffnet wird */
   const [openUrl, setOpenUrl] = useState<string>();
   const [saveDlg, setSaveDlg] = useState<{ flat: boolean; encrypt: boolean; pw: string; pw2: string; error?: string }>();
-  /** OCR läuft (ponytail: nur Laufanzeige; Seitenfortschritt und Abbrechen, sobald das Backend ihn liefert) */
-  const [ocr, setOcr] = useState(false);
+  /** OCR läuft bzw. wird abgebrochen (ponytail: kein Seitenfortschritt, das Backend meldet keinen) */
+  const [ocr, setOcr] = useState<"run" | "cancel">();
+  /** Abbruch auch, solange die Texterkennung noch in der Warteschlange steht */
+  const ocrStop = useRef(false);
   const first = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   const thumbNav = useRef<HTMLElement>(null);
@@ -314,6 +318,10 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         const r = await message(T.extern, { title: "PDF Note", kind: "warning", buttons: { ok: T.saveAnyway, cancel: T.cancel } });
         if (r === T.saveAnyway) return write(true);
         setError("Nicht gespeichert: Datei extern geändert");
+      } else if (accessDenied(e)) {
+        // „Speichern unter“ anbieten; der Stand bleibt ungespeichert, Schließen bricht ab
+        setError(undefined);
+        openSaveAs(T.saveDenied(fileName(path)));
       } else setError(`Speichern fehlgeschlagen: ${String(e)}`);
       throw e;
     }
@@ -341,7 +349,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   }
 
   /** Geschütztes Original: Verschlüsseln vorbelegt, das Passwort wird neu eingegeben */
-  const openSaveAs = () => setSaveDlg({ flat: false, encrypt: !!init.encrypted, pw: "", pw2: "" });
+  const openSaveAs = (error?: string) => setSaveDlg({ flat: false, encrypt: !!init.encrypted, pw: "", pw2: "", error });
 
   /** Speichern unter: neue Datei, optional eingebrannt und/oder mit Passwort. Weitergearbeitet wird an der offenen PDF. */
   async function saveAs() {
@@ -364,7 +372,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       setSaveDlg(undefined);
       setError(undefined);
     } catch (e) {
-      setSaveDlg({ ...saveDlg, error: `Speichern unter fehlgeschlagen: ${String(e)}` });
+      setSaveDlg({ ...saveDlg, error: accessDenied(e) ? T.saveDenied(fileName(target)) : `Speichern unter fehlgeschlagen: ${String(e)}` });
     }
   }
 
@@ -392,6 +400,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         return false;
       };
       if (staleOp(op, base, mark())) return fail(T.opStale);
+      // abgebrochen ist keine verlorene Eingabe: kein `q.fails`
+      const cancelled = () => (setError(T.ocrCancelled), false);
+      if (op.op === "ocr" && ocrStop.current) return cancelled();
       try {
         const r = PageState.parse(await invoke("page_op", { id, op }));
         setHist((h) => push(h, {
@@ -401,10 +412,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         setVersion((v) => v + 1);
         // Original-Objekte nur verschoben/skaliert/gedreht: Indizes bleiben → Auswahl bleibt
         if (!keepSel) clearSel();
-        if (r.warning) setError(`Hinweis: ${r.warning}`);
+        if (r.warning) setError(r.warning === "UNDO_GEKUERZT" ? T.undoCut : `Hinweis: ${r.warning}`);
         else if (q.fails === fails) setError(undefined);
         return true;
       } catch (e) {
+        if (String(e) === "OCR_ABGEBROCHEN") return cancelled();
+        if (op.op === "insertFile" && String(e) === "PASSWORT_NOETIG") return fail(T.insertEncrypted(fileName(String(op.path))));
         return fail(`Seitenoperation fehlgeschlagen: ${String(e)}`);
       }
     });
@@ -1153,7 +1166,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       <div className="flex flex-wrap items-center gap-1 border-b border-line bg-surface px-3 py-1.5">
         <IconBtn icon={sideOpen ? PanelLeftClose : PanelLeftOpen} label={T.sidebar} onClick={onSide} aria-pressed={sideOpen} />
         <IconBtn icon={Save} label={T.save} keys={KEYS.save} onClick={() => void save().catch(() => {})} disabled={!dirty} />
-        <IconBtn icon={FileOutput} label={T.saveAs} keys={KEYS.saveAs} onClick={openSaveAs} />
+        <IconBtn icon={FileOutput} label={T.saveAs} keys={KEYS.saveAs} onClick={() => openSaveAs()} />
         {sep}
         <IconBtn icon={Undo2} label={T.undo} keys={KEYS.undo} onClick={() => void travel(-1)} disabled={hist.at === 0} />
         <IconBtn icon={Redo2} label={T.redo} keys={KEYS.redo} onClick={() => void travel(1)} disabled={hist.at >= hist.list.length - 1} />
@@ -1256,13 +1269,19 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <IconBtn icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
         <IconBtn icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), "Bild", ["png", "jpg", "jpeg"])} />
         <IconBtn icon={RotateCw} label={T.rotate} keys={KEYS.rotate} onClick={rotate} />
-        <IconBtn icon={ScanText} label={T.ocr} disabled={ocr} onClick={() => {
-          setOcr(true);
-          void pageOp({ op: "ocr" }, (its) => its).finally(() => setOcr(false));
+        <IconBtn icon={ScanText} label={T.ocr} disabled={!!ocr} onClick={() => {
+          ocrStop.current = false;
+          setOcr("run");
+          void pageOp({ op: "ocr" }, (its) => its).finally(() => setOcr(undefined));
         }} />
         {ocr && (
           <span role="status" className="flex items-center gap-1 text-sm text-accent">
             <LoaderCircle size={14} aria-hidden className="animate-spin" />{T.ocrRunning}
+            <IconBtn icon={X} label={T.ocrCancel} disabled={ocr === "cancel"} onClick={() => {
+              ocrStop.current = true;
+              setOcr("cancel");
+              void invoke("cancel_ocr", { id }).catch(() => {});
+            }} />
           </span>
         )}
         {sep}
