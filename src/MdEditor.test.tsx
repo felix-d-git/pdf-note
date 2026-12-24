@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, test, vi } from "vitest";
+import { T } from "./i18n";
 import { MdEditor } from "./MdEditor";
 
 const calls: { source: string; formulas: unknown[] }[] = [];
@@ -36,4 +37,14 @@ test("Vorschau entprellt, Esc übernimmt, Fehler zeigt Meldung", async () => {
   expect(applied).toEqual([1]);
   act(() => root.unmount());
   vi.useRealTimers();
+});
+
+test("unveränderte Vorlage: „Titel“ ist beim Öffnen markiert", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  act(() => root.render(<MdEditor title="t" source={`# ${T.title}\n\n`} onChange={() => {}} onApply={() => {}} onCancel={() => {}} />));
+  const ta = host.querySelector("textarea") as HTMLTextAreaElement;
+  expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe(T.title);
+  act(() => root.unmount());
+  host.remove();
 });

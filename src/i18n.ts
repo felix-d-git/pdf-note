@@ -18,7 +18,7 @@ const de = {
   solid: "3D-Körper", cuboid: "Quader", cube: "Würfel", cylinder: "Zylinder", sphere: "Kugel", square: "Quadrat", circle: "Kreis",
   lineStyle: "Strichart", solidLine: "durchgezogen", dashed: "gestrichelt", dotted: "gepunktet",
   eraseWhole: "ganzer Strich", erasePart: "nur überfahrener Teil",
-  pageAdd: "Seite einfügen", blank: "Leer", lined: "Liniert", squared: "Kariert", dots: "Punkte", markdownPage: "Markdown-Seite",
+  pageAdd: "Seiten: einfügen, drehen, Texterkennung", blank: "Leer", lined: "Liniert", squared: "Kariert", dots: "Punkte", markdownPage: "Markdown-Seite",
   markdownEdit: "Markdown bearbeiten", appendPdf: "PDF anhängen", imagePage: "Bild als Seite", rotate: "Seite drehen",
   ocr: "Text erkennen (OCR)", ocrRunning: "Text wird erkannt …", noMatch: "Keine Treffer",
   redactHint: "Bereich aufziehen, der geschwärzt werden soll", spaceHint: "Nach unten ziehen, um Platz einzufügen", signPlace: "Zum Platzieren auf die Seite klicken",
@@ -27,7 +27,15 @@ const de = {
   search: "Suchen", searchClose: "Suche schließen", linkTarget: "Ziel anklicken (Esc bricht ab)",
   pages: "Seiten", marks: "Lesezeichen", markAdd: "Lesezeichen auf aktuelle Seite", toCurrent: "Zur aktuellen Seite", up: "Nach oben", down: "Nach unten",
   outdent: "Ausrücken", indent: "Einrücken", markTarget: "Ziel = aktuelle Seite", del: "Löschen", noMarks: "Keine Lesezeichen",
-  cancel: "Abbrechen", apply: "Übernehmen", done: "Fertig", preview: "Vorschau", title: "Titel",
+  cancel: "Abbrechen", apply: "Übernehmen", done: "Fertig", preview: "Vorschau", title: "Titel", moreTools: "Weitere Werkzeuge",
+  fieldHint: (k: "text" | "check" | "radio" | "combo" | "list" | "sig", name: string, ro: boolean) => {
+    const kind = { text: "Text", check: "Kontrollkästchen", radio: "Optionsfeld", combo: "Auswahlliste", list: "Liste", sig: "Signatur" }[k];
+    const how = k === "sig" ? "zum Unterschreiben „Unterschrift“ im Plus-Menü wählen und auf das Feld klicken."
+      : ro ? "schreibgeschützt, lässt sich nicht ändern."
+      : { text: "zum Ausfüllen Formular-Werkzeug (O) wählen und hineinklicken.", check: "mit Formular-Werkzeug (O) anklicken zum Ankreuzen.", radio: "mit Formular-Werkzeug (O) anklicken zum Auswählen.", combo: "mit Formular-Werkzeug (O) einen Eintrag wählen.", list: "mit Formular-Werkzeug (O) einen Eintrag wählen." }[k]
+        + " Dort ändern Griffe Größe/Lage, der Papierkorb löscht das Feld.";
+    return `Formularfeld (${kind})${name ? ` „${name}“` : ""} – ${how}`;
+  },
   cut: "Ausschneiden", copy: "Kopieren", paste: "Einfügen", front: "Nach vorn", back: "Nach hinten",
   crop: "Zuschneiden", rotate90: "Drehen 90°", textHere: "Textfeld hier", imageHere: "Bild hier", selection: "Auswahl",
   fontSize: "Schriftgröße", fontColor: "Schriftfarbe", stroke: "Rahmenfarbe", fill: "Füllfarbe", noFill: "Keine Füllung", opacity: "Deckkraft", hue: "Farbton", unlink: "Link löschen", openBrowser: "Im Browser öffnen?", move: "Verschieben", width: "Breite", turn: "Drehen",
@@ -57,7 +65,7 @@ const de = {
   sample: "Beispielseite – hier klicken und tippen", sampleFile: "Beispiel.pdf",
   tour: [
     ["PDF öffnen", "Mit dem Ordner-Symbol oder Strg+O öffnest du PDFs – jede bekommt einen Tab. Dateien kannst du auch einfach hineinziehen."],
-    ["Werkzeuge", "Die Leiste zeigt alle Werkzeuge mit Taste. Ist „Gerät bestimmt Werkzeug\" an, merkt sich Stift und Maus je ein eigenes Werkzeug."],
+    ["Werkzeuge", "Die Leiste zeigt alle Werkzeuge mit Taste. Ist „Gerät bestimmt Werkzeug\" an, merkt sich Stift und Maus je ein eigenes Werkzeug. Farbig hinterlegte Formularfelder füllst du mit dem Formular-Werkzeug (O) aus."],
     ["Ebenen", "Ebene 1 = PDF-Inhalt, 2 = Elemente (Bilder, Formen), 3 = Handschrift. Werkzeuge wechseln die Ebene selbst."],
     ["Text tippen", "Mit dem Auswahl-Werkzeug auf die Seite klicken und lostippen – es entsteht ein Textfeld."],
     ["Auswahl", "Ausgewähltes hat Griffe und eine Mini-Leiste; Rechtsklick öffnet weitere Befehle."],
@@ -97,7 +105,7 @@ const en: Strings = {
   solid: "3D solid", cuboid: "Cuboid", cube: "Cube", cylinder: "Cylinder", sphere: "Sphere", square: "Square", circle: "Circle",
   lineStyle: "Line style", solidLine: "solid", dashed: "dashed", dotted: "dotted",
   eraseWhole: "whole stroke", erasePart: "only the part touched",
-  pageAdd: "Insert page", blank: "Blank", lined: "Lined", squared: "Squared", dots: "Dots", markdownPage: "Markdown page",
+  pageAdd: "Pages: insert, rotate, text recognition", blank: "Blank", lined: "Lined", squared: "Squared", dots: "Dots", markdownPage: "Markdown page",
   markdownEdit: "Edit Markdown", appendPdf: "Append PDF", imagePage: "Image as page", rotate: "Rotate page",
   ocr: "Recognise text (OCR)", ocrRunning: "Recognising text …", noMatch: "No matches",
   redactHint: "Drag over the area to redact", spaceHint: "Drag down to insert space", signPlace: "Click on the page to place it",
@@ -106,7 +114,15 @@ const en: Strings = {
   search: "Search", searchClose: "Close search", linkTarget: "Click the target (Esc cancels)",
   pages: "Pages", marks: "Bookmarks", markAdd: "Bookmark current page", toCurrent: "Go to current page", up: "Move up", down: "Move down",
   outdent: "Outdent", indent: "Indent", markTarget: "Target = current page", del: "Delete", noMarks: "No bookmarks",
-  cancel: "Cancel", apply: "Apply", done: "Done", preview: "Preview", title: "Title",
+  cancel: "Cancel", apply: "Apply", done: "Done", preview: "Preview", title: "Title", moreTools: "More tools",
+  fieldHint: (k: "text" | "check" | "radio" | "combo" | "list" | "sig", name: string, ro: boolean) => {
+    const kind = { text: "text", check: "check box", radio: "radio button", combo: "drop-down", list: "list", sig: "signature" }[k];
+    const how = k === "sig" ? "to sign, choose “Signature” in the plus menu and click the field."
+      : ro ? "read-only, cannot be changed."
+      : { text: "to fill it in, choose the form tool (O) and click inside.", check: "click it with the form tool (O) to tick it.", radio: "click it with the form tool (O) to select it.", combo: "pick an entry with the form tool (O).", list: "pick an entry with the form tool (O)." }[k]
+        + " There, handles resize/move it and the bin deletes it.";
+    return `Form field (${kind})${name ? ` “${name}”` : ""} – ${how}`;
+  },
   cut: "Cut", copy: "Copy", paste: "Paste", front: "Bring forward", back: "Send backward",
   crop: "Crop", rotate90: "Rotate 90°", textHere: "Text box here", imageHere: "Image here", selection: "Selection",
   fontSize: "Font size", fontColor: "Font colour", stroke: "Border colour", fill: "Fill colour", noFill: "No fill", opacity: "Opacity", hue: "Hue", unlink: "Delete link", openBrowser: "Open in browser?", move: "Move", width: "Width", turn: "Rotate",
@@ -136,7 +152,7 @@ const en: Strings = {
   sample: "Sample page – click here and type", sampleFile: "Sample.pdf",
   tour: [
     ["Open a PDF", "The folder icon or Ctrl+O opens PDFs – each gets a tab. You can also drop files onto the window."],
-    ["Tools", "The toolbar shows every tool with its key. With \"Device picks tool\" on, pen and mouse each keep their own tool."],
+    ["Tools", "The toolbar shows every tool with its key. With \"Device picks tool\" on, pen and mouse each keep their own tool. Highlighted form fields are filled in with the form tool (O)."],
     ["Layers", "Layer 1 = PDF content, 2 = elements (images, shapes), 3 = handwriting. Tools switch the layer on their own."],
     ["Type text", "With the select tool, click on the page and start typing – a text box appears."],
     ["Selection", "Selected objects get handles and a mini bar; right-click opens more commands."],

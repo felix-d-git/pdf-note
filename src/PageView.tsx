@@ -123,13 +123,28 @@ const Para = z.object({
 type Para = z.infer<typeof Para>;
 /** Formularfeld der PDF (Backend `form_fields`); Wert `on` = angehakt, sonst „Off". */
 const Field = z.object({
-  xref: z.number(), kind: z.enum(["text", "check", "radio", "combo", "list"]), name: z.string(),
+  xref: z.number(), kind: z.enum(["text", "check", "radio", "combo", "list", "sig"]), name: z.string(),
   rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), value: z.string(), on: z.string(),
   options: z.array(z.tuple([z.string(), z.string()])), readonly: z.boolean(), multiline: z.boolean(),
 });
 type Field = z.infer<typeof Field>;
 type Rect4 = [number, number, number, number];
 const MM = 72 / 25.4;
+/** „Platz einfügen“: liegt `y` in einer Textzeile, an deren nähere Ober-/Unterkante rücken (höchstens 20 pt) */
+export function snapGap(lines: CharLine[], y: number): number {
+  const spans = lines.filter((l) => l.boxes.length).map((l) => [Math.min(...l.boxes.map((b) => b[1])), Math.max(...l.boxes.map((b) => b[3]))] as const);
+  // ineinanderragende Zeilen zu Blöcken verschmelzen, sonst landet die Kante mitten in der Nachbarzeile
+  const merged: [number, number][] = [];
+  for (const [a, b] of spans.sort((p, q) => p[0] - q[0])) {
+    const last = merged.at(-1);
+    if (last && a < last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  const hit = merged.find(([a, b]) => y > a && y < b);
+  if (!hit) return y;
+  const edge = y - hit[0] < hit[1] - y ? hit[0] : hit[1];
+  return Math.abs(edge - y) <= 20 ? edge : y;
+}
 /** Kleinste Feldseite beim Ziehen an den Griffen (pt) */
 const FIELD_MIN = 6;
 /** Feldrechteck nach Ziehen um (dx, dy) an Griff `h` ("move" = verschieben), in der Seite `size` gehalten. */
@@ -328,7 +343,7 @@ export function PageView(p: PageProps) {
     points: [[x0, y0, 0.5], [x1, y1, 0.5]], text: "",
   })) : [];
   // Textabsätze (Klick bearbeitet) und Zeichen inkl. OCR-Text (Ziehen markiert, Marker rastet ein), je Stand
-  const textOn = visible && (p.layer === 1 || tool === "lasso" || tool === "marker" || p.penTool === "marker");
+  const textOn = visible && (p.layer === 1 || tool === "lasso" || tool === "space" || tool === "marker" || p.penTool === "marker");
   const [paras, setParas] = useState<{ v: number; list: Para[]; chars: CharLine[] }>({ v: -1, list: [], chars: [] });
   // bearbeiteter Absatz: Index, Verschiebung und feste Breite aus Griffleiste/Breitengriff
   const [pedit, setPedit] = useState<{ i: number; dx: number; dy: number; w?: number }>();
@@ -363,13 +378,19 @@ export function PageView(p: PageProps) {
   /** Feld per Klick statt Ziehen angelegt → Größe folgt der Feldart */
   const newClick = useRef(false);
   const formOn = tool === "form" && visible;
+  // für sichtbare Seiten immer laden: Felder werden in jedem Werkzeug hinterlegt
   useEffect(() => {
-    if (!formOn) return;
+    if (!visible) return;
     let live = true;
-    invoke("form_fields", { id: doc, index }).then((r) => live && setFields(z.array(Field).parse(r)), () => live && setFields([]));
+    invoke("form_fields", { id: doc, index }).then((r) => z.array(Field).parse(r)).then((l) => live && setFields(l), () => live && setFields([]));
     return () => void (live = false);
-  }, [doc, index, version, formOn]);
-  const flist = formOn ? fields : [];
+  }, [doc, index, version, visible]);
+  const flist = formOn ? fields.filter((f) => f.kind !== "sig") : [];
+  // Hinterlegung (nur HTML, nie in PDF/Druck) für alles, was gerade kein Eingabeelement ist
+  const marks = visible ? fields.filter((f) => !formOn || f.kind === "sig") : [];
+  /** Feld, dessen Erklärung gezeigt wird (Hover, Fokus, Klick mit Auswahl) */
+  const [ftip, setFtip] = useState<number>();
+  const markAt = (x: number, y: number) => marks.findLast(({ rect: [x0, y0, x1, y1] }) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
   // Anker-Links (nur Link-Werkzeug), je Stand
   const [anchors, setAnchors] = useState<{ v: number; list: Anchor[] }>({ v: -1, list: [] });
   const linkOn = tool === "link" && visible;
@@ -608,6 +629,7 @@ export function PageView(p: PageProps) {
   // Stift-Spitze/linke Maustaste nach Werkzeug, gebundene Stifttasten temporär; Finger geht an den Scroll-Container.
   const down = (e: React.PointerEvent) => {
     const tgt = e.target as Element;
+    setFtip(undefined);
     // Strg+Klick öffnet einen Link unter dem Zeiger; einfacher Klick bleibt Cursor/Auswahl
     if (e.ctrlKey && e.button === 0 && e.pointerType !== "touch" && !tgt.closest("textarea, [data-pedit], [data-field]")) {
       const [lx, ly] = pt(e);
@@ -756,7 +778,7 @@ export function PageView(p: PageProps) {
       g.current = at ? { t: "tsel", a: at, b: at, x, y, moved: false, fresh } : { t: "lasso", poly: [[x, y]], rect: mouse, fresh, add: add ? selected : null, l: L };
       rerender();
     } else if (t === "space") {
-      g.current = { t: "space", y, dy: 0 };
+      g.current = { t: "space", y: snapGap(clist, y), dy: 0 };
       rerender();
     } else {
       g.current = { t: "shape", item: { ...make(t, preset, q, false), ...shapeProps(t, p.opts), points: [q, q] } };
@@ -774,6 +796,8 @@ export function PageView(p: PageProps) {
     }
     if (!c) {
       const [x, y] = pt(e);
+      // Stift-Hover zeigt keine Erklärung
+      setFtip(e.pointerType === "pen" ? undefined : markAt(x, y)?.xref);
       if (e.ctrlKey && e.pointerType !== "touch") {
         loadLk();
         const hit = linkAt(x, y);
@@ -911,7 +935,10 @@ export function PageView(p: PageProps) {
         const base = c.add ?? [];
         p.onSelect(index, !c.add ? hit : far ? [...new Set([...base, ...hit])] : hit.some((i) => base.includes(i)) ? base.filter((i) => !hit.includes(i)) : [...base, ...hit]);
         // Klick ins Leere setzt den Cursor (Maus: Ebene 2, auf Ebene 1 nach 2); das Feld entsteht erst mit dem ersten Zeichen
-        if (!far && c.fresh && !c.add && !hit.length && e.pointerType !== "pen") {
+        // Klick auf ein Formularfeld: kein loses Textfeld darüber, sondern die Erklärung
+        const field = !far && !hit.length && e.pointerType !== "pen" ? markAt(x0, y0) : undefined;
+        if (field) setFtip(field.xref);
+        else if (!far && c.fresh && !c.add && !hit.length && e.pointerType !== "pen") {
           if (p.layer === 1) p.onLayer(2);
           caret.current = [0, 0];
           setEdit({ item: make("text", preset, [x0, y0, 0.5], false), isNew: true });
@@ -1146,6 +1173,7 @@ export function PageView(p: PageProps) {
         setLinkTip(undefined);
         setHover(undefined);
         setOverSel(false);
+        setFtip(undefined);
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1170,6 +1198,21 @@ export function PageView(p: PageProps) {
       }}
     >
       {url && <img src={url} alt="" draggable={false} className="absolute inset-0 h-full w-full select-none" />}
+      {/* Formularfelder: pointer-events-none fängt nie Stift/Marker/Radierer/Lasso ab, bleibt aber per Tab fokussierbar */}
+      {marks.map((f) => {
+        const [x0, y0, x1, y1] = f.rect;
+        const filled = f.kind === "check" || f.kind === "radio" ? f.value === f.on : f.kind !== "sig" && f.value !== "";
+        return (
+          <div key={`m${f.xref}`} data-fmark={f.kind} tabIndex={0} role="note" aria-label={T.fieldHint(f.kind, f.name, f.readonly)}
+            className={`pointer-events-none absolute rounded-xs outline-none focus:ring-2 focus:ring-accent ${f.readonly ? "bg-neutral-500/20" : filled ? "bg-accent/5" : "bg-accent/10"}`}
+            style={{ left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom }}
+            onFocus={() => setFtip(f.xref)} onBlur={() => setFtip(undefined)} />
+        );
+      })}
+      {marks.filter((f) => f.xref === ftip).map((f) => (
+        <div key={`p${f.xref}`} role="tooltip" className="pointer-events-none absolute z-30 w-max max-w-xs rounded-xs border border-line bg-surface px-2 py-1 text-xs text-ink shadow-raised"
+          style={{ left: Math.max(0, Math.min(f.rect[0] * zoom, w - 320)), top: f.rect[3] * zoom + 6 }}>{T.fieldHint(f.kind, f.name, f.readonly)}</div>
+      ))}
       {/* Canvas nur für sichtbare Seiten: volle Auflösung je Seite kostet sonst bei hohem Zoom zu viel Speicher.
           multiply: Textmarker färbt Text nicht ab (wie Highlight in der PDF) */}
       {visible && <canvas

@@ -39,6 +39,10 @@ export function MdEditor({ title, source, onChange, onApply, onCancel }: {
       <div className="flex min-h-0 flex-1 gap-2">
         <textarea
           autoFocus
+          // unveränderte Vorlage: „Titel“ markiert, Tippen ersetzt ihn
+          onFocus={(e) => {
+            if (source === `# ${T.title}\n\n`) e.currentTarget.setSelectionRange(2, 2 + T.title.length);
+          }}
           value={source}
           aria-label="Markdown"
           spellCheck={false}

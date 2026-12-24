@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { box, curve, DEFAULT_PRESET, makeSpace, PARA0, savedWidth, SHAPE_OPTS, type Item, type Layer, type Preset, type ShapeOpts } from "./ink";
 import { T } from "./i18n";
-import { dragRect, PageView, type NewField, type OrigEdit, type ParaMove } from "./PageView";
+import { dragRect, PageView, snapGap, type NewField, type OrigEdit, type ParaMove } from "./PageView";
 import { DEFAULT_SETTINGS, type Settings, type Tool } from "./settings";
 
 const FELD = { xref: 9, kind: "check", name: "H", rect: [20, 60, 32, 72], value: "Off", on: "Yes", options: [], readonly: false, multiline: false };
@@ -898,4 +898,51 @@ test("#101 Radierer auf Objekt anderer Ebene nennt die Ebene, einmal je Geste", 
   fire(page, "pointerup", 100, 180, 0);
   expect(notes).toEqual([T.otherLayer(2)]);
   expect(removed).toEqual([]);
+});
+
+const TEXTFELD = { ...FELD, xref: 11, kind: "text", name: "Ort", rect: [100, 100, 220, 120], on: "" };
+const SIGFELD = { ...FELD, xref: 12, kind: "sig", name: "sgn", rect: [100, 200, 220, 230], on: "", value: "" };
+
+test("#59: Felder ohne Werkzeug O hinterlegt, Erklärung bei Hover (nicht Stift) und Fokus", async () => {
+  answers.form_fields = [TEXTFELD, SIGFELD];
+  const page = mount("lasso");
+  await act(async () => {});
+  const marks = host.querySelectorAll<HTMLElement>("[data-fmark]");
+  expect(marks).toHaveLength(2);
+  expect(marks[0]?.className).toContain("pointer-events-none");
+  expect(host.querySelector("input[data-field]")).toBeNull();
+  const tip = () => host.querySelector("[role=tooltip]")?.textContent;
+  fire(page, "pointermove", 110, 110, 0, "pen");
+  expect(tip()).toBeUndefined();
+  fire(page, "pointermove", 110, 110, 0);
+  expect(tip()).toBe(T.fieldHint("text", "Ort", false));
+  fire(page, "pointermove", 400, 400, 0);
+  expect(tip()).toBeUndefined();
+  act(() => marks[1]?.focus());
+  expect(tip()).toBe(T.fieldHint("sig", "sgn", false));
+  delete answers.form_fields;
+});
+
+test("#59: Klick mit Auswahl auf ein Feld legt kein Textfeld an; Stift zeichnet darüber unverändert", async () => {
+  answers.form_fields = [TEXTFELD];
+  const page = mount("lasso");
+  await act(async () => {});
+  fire(page, "pointerdown", 110, 110);
+  fire(page, "pointerup", 110, 110, 0);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.querySelector("[role=tooltip]")?.textContent).toBe(T.fieldHint("text", "Ort", false));
+  act(() => ui.setTool("pen"));
+  fire(page, "pointerdown", 110, 110, 1, "pen");
+  fire(page, "pointermove", 150, 112, 1, "pen");
+  fire(page, "pointerup", 150, 112, 0, "pen");
+  expect(ui.added.map((i) => i.kind)).toEqual(["ink"]);
+  delete answers.form_fields;
+});
+
+test("#105: Platz einfügen rastet aus einer Textzeile an ihre nähere Kante", () => {
+  const line = (y0: number, y1: number) => ({ text: "a", boxes: [[0, y0, 10, y1] as [number, number, number, number]] });
+  const lines = [line(100, 112), line(111, 123), line(140, 152)];
+  expect(snapGap(lines, 104)).toBe(100);
+  expect(snapGap(lines, 118)).toBe(123);
+  expect(snapGap(lines, 130)).toBe(130);
 });
