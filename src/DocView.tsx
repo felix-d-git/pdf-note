@@ -1198,7 +1198,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               <span className="font-mono text-sm">{l}</span>
             </IconBtn>
             <IconBtn icon={locks.includes(l) ? Lock : LockOpen} label={locks.includes(l) ? T.layerUnlock : T.layerLock} aria-pressed={locks.includes(l)}
-              className={`${btn} px-1 ${locks.includes(l) ? "text-ink" : "opacity-50"}`} onClick={() => toggleLock(l)} />
+              className={`${btn} px-1 ${locks.includes(l) ? "text-ink" : ""}`} onClick={() => toggleLock(l)} />
           </span>
         ))}
         <IconBtn icon={ImagePlus} label={T.image} keys={KEYS.image} onClick={() => void insertImageFile()} />
@@ -1230,7 +1230,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <Menu icon={Palette} label={T.style} panel="w-56 gap-2 p-3">
             <label className="flex flex-col gap-1">
               {tool === "lasso" ? `${T.textSize} ${pal.text} pt` : `${T.size} ${pick.size.toFixed(1)}`}
-              <input type="range" aria-label={T.size}
+              <input type="range" aria-label={T.size} className="h-6"
                 min={tool === "lasso" ? 6 : 0.5} max={tool === "lasso" ? 72 : mk ? 40 : 20} step={tool === "lasso" ? 1 : 0.1}
                 value={tool === "lasso" ? pal.text : pick.size}
                 onChange={(e) => {

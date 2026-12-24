@@ -252,7 +252,7 @@ const grips = (grip: string, width: string, id: number) => (
     <span {...{ [`data-${grip}`]: id }} title={T.move}
       className="pointer-events-auto absolute -top-2.5 left-0 h-2 w-full cursor-move rounded-xs bg-accent/50" />
     <span {...{ [`data-${width}`]: id }} title={T.width}
-      className="pointer-events-auto absolute top-0 -right-2 h-full w-1.5 cursor-ew-resize rounded-xs bg-accent/50" />
+      className="pointer-events-auto absolute top-0 -right-2 h-full w-1.5 cursor-ew-resize rounded-xs bg-accent/50 before:absolute before:top-1/2 before:-right-4 before:-left-0.5 before:h-full before:min-h-6 before:-translate-y-1/2 before:content-['']" />
   </>
 );
 
@@ -1202,7 +1202,7 @@ export function PageView(p: PageProps) {
         >
           {(hasPara ? [] : HANDLES).map((k) => (
             <span key={k} data-handle={k}
-              className="pointer-events-auto absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-white bg-accent"
+              className="pointer-events-auto absolute z-[1] h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-white bg-accent"
               style={{
                 left: k.includes("w") ? 0 : k.includes("e") ? "100%" : "50%", top: k.includes("n") ? 0 : k.includes("s") ? "100%" : "50%",
                 cursor: `${HANDLE_CURSOR[k] ?? "move"}-resize`,
@@ -1210,7 +1210,7 @@ export function PageView(p: PageProps) {
           ))}
           {rotatable && (
             <span data-handle="rot" title={`${T.turn} (${T.shift}: 15°)`}
-              className="pointer-events-auto absolute -top-6 left-1/2 h-3 w-3 -translate-x-1/2 cursor-grab rounded-full border border-white bg-accent" />
+              className="pointer-events-auto absolute -top-6 left-1/2 h-3 w-3 -translate-x-1/2 cursor-grab rounded-full border border-white bg-accent before:absolute before:-inset-[7px] before:content-['']" />
           )}
         </div>
       )}
@@ -1238,12 +1238,12 @@ export function PageView(p: PageProps) {
                 {gear && first && (
                   <div className="absolute top-8 left-0 flex w-max items-center gap-2 rounded-sm border border-line bg-surface p-2 shadow-raised">
                     <input type="range" min={0.5} max={30} step={0.5} title={T.size} aria-label={T.size} defaultValue={first.size} key={`g${first.id}${first.size}`}
-                      data-restyle="size" className="w-28" />
+                      data-restyle="size" className="h-6 w-28" />
                     <ColorButton label={shapes ? T.stroke : T.color} value={first.color} {...picker("color")} />
                     {shapes && <ColorButton label={T.fill} value={first.fill} none {...picker("fill")} />}
                     {shapes && (
                       <input type="range" min={5} max={100} step={5} title={T.opacity} aria-label={T.opacity} defaultValue={Math.round(first.opacity * 100)}
-                        key={`o${first.id}${first.opacity}`} data-restyle="opacity" className="w-20" />
+                        key={`o${first.id}${first.opacity}`} data-restyle="opacity" className="h-6 w-20" />
                     )}
                   </div>
                 )}
@@ -1438,7 +1438,7 @@ export function PageView(p: PageProps) {
           style={{ left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom }}>
           <span className="absolute -top-4 left-0 font-mono text-[10px] whitespace-nowrap text-accent">→ S. {page + 1}</span>
           <IconBtn data-pedit icon={X} label={T.unlink} onClick={() => p.onUnlink(n)}
-            className="pointer-events-auto absolute -top-2 -right-2 grid h-4 w-4 place-items-center rounded-full bg-accent text-white [&>svg]:size-3" />
+            className="pointer-events-auto absolute -top-3 -right-3 grid h-6 w-6 place-items-center text-white [&>svg]:size-4 [&>svg]:rounded-full [&>svg]:bg-accent [&>svg]:p-0.5" />
         </div>
       ))}
       {fieldBox && (
