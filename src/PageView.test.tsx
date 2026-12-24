@@ -899,3 +899,42 @@ test("#101 Radierer auf Objekt anderer Ebene nennt die Ebene, einmal je Geste", 
   expect(notes).toEqual([T.otherLayer(2)]);
   expect(removed).toEqual([]);
 });
+
+const TEXTFELD = { ...FELD, xref: 11, kind: "text", name: "Ort", rect: [100, 100, 220, 120], on: "" };
+const SIGFELD = { ...FELD, xref: 12, kind: "sig", name: "sgn", rect: [100, 200, 220, 230], on: "", value: "" };
+
+test("#59: Felder ohne Werkzeug O hinterlegt, Erklärung bei Hover (nicht Stift) und Fokus", async () => {
+  answers.form_fields = [TEXTFELD, SIGFELD];
+  const page = mount("lasso");
+  await act(async () => {});
+  const marks = host.querySelectorAll<HTMLElement>("[data-fmark]");
+  expect(marks).toHaveLength(2);
+  expect(marks[0]?.className).toContain("pointer-events-none");
+  expect(host.querySelector("input[data-field]")).toBeNull();
+  const tip = () => host.querySelector("[role=tooltip]")?.textContent;
+  fire(page, "pointermove", 110, 110, 0, "pen");
+  expect(tip()).toBeUndefined();
+  fire(page, "pointermove", 110, 110, 0);
+  expect(tip()).toBe(T.fieldHint("text", "Ort", false));
+  fire(page, "pointermove", 400, 400, 0);
+  expect(tip()).toBeUndefined();
+  act(() => marks[1]?.focus());
+  expect(tip()).toBe(T.fieldHint("sig", "sgn", false));
+  delete answers.form_fields;
+});
+
+test("#59: Klick mit Auswahl auf ein Feld legt kein Textfeld an; Stift zeichnet darüber unverändert", async () => {
+  answers.form_fields = [TEXTFELD];
+  const page = mount("lasso");
+  await act(async () => {});
+  fire(page, "pointerdown", 110, 110);
+  fire(page, "pointerup", 110, 110, 0);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.querySelector("[role=tooltip]")?.textContent).toBe(T.fieldHint("text", "Ort", false));
+  act(() => ui.setTool("pen"));
+  fire(page, "pointerdown", 110, 110, 1, "pen");
+  fire(page, "pointermove", 150, 112, 1, "pen");
+  fire(page, "pointerup", 150, 112, 0, "pen");
+  expect(ui.added.map((i) => i.kind)).toEqual(["ink"]);
+  delete answers.form_fields;
+});

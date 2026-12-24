@@ -97,7 +97,8 @@ const DE: Chapter[] = [
     [ScanText, "Text erkennen: macht gescannte Seiten durchsuch- und markierbar; läuft lokal mit der mitgelieferten Texterkennung Tesseract."],
   ] },
   { id: "forms", icon: ClipboardPen, title: "Formulare", lines: [
-    "Vorhandene Formularfelder direkt ausfüllen; Strg+S speichert auch aus dem Feld.",
+    "Formularfelder sind in jedem Werkzeug farbig hinterlegt (grau = schreibgeschützt, blasser = ausgefüllt; nur auf dem Bildschirm, nicht in PDF oder Druck). Zeiger darüber oder Tab zeigt die Erklärung; ein Klick mit Auswahl/Text legt dort kein Textfeld an.",
+    "Vorhandene Formularfelder mit dem Formular-Werkzeug (O) direkt ausfüllen; Strg+S speichert auch aus dem Feld.",
     [ClipboardPen, "Formular-Werkzeug (O): Rechteck aufziehen → neues Feld (Text, Kontrollkästchen, Auswahlliste). Einfacher Klick legt das Feld in Standardgröße an (Textfeld 60 × 8 mm, Kontrollkästchen 5 × 5 mm)."],
     "Feld anklicken → Rahmen mit 8 Griffen: an Ecke/Kante ziehen ändert die Größe, Vier-Pfeil daneben verschiebt, Papierkorb (oder Entf bei Kästchen/Listen) löscht. Jeder Schritt lässt sich mit Strg+Z zurücknehmen.",
   ] },
@@ -206,7 +207,8 @@ const EN: Chapter[] = [
     [ScanText, "Recognise text: makes scanned pages searchable and selectable; runs locally with the bundled Tesseract engine."],
   ] },
   { id: "forms", icon: ClipboardPen, title: "Forms", lines: [
-    "Fill in existing form fields directly; Ctrl+S also saves from inside a field.",
+    "Form fields are highlighted in every tool (grey = read-only, fainter = filled; on screen only, not in the PDF or print). Hover or Tab shows an explanation; a click with select/text does not create a text box there.",
+    "Fill in existing form fields directly with the form tool (O); Ctrl+S also saves from inside a field.",
     [ClipboardPen, "Form tool (O): drag a rectangle → new field (text, check box, drop-down list). A single click creates the field at default size (text field 60 × 8 mm, check box 5 × 5 mm)."],
     "Click a field → frame with 8 handles: drag a corner/edge to resize, the four-way arrow next to it moves, the bin (or Delete on boxes/lists) deletes. Ctrl+Z undoes every step.",
   ] },

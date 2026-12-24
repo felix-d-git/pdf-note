@@ -28,7 +28,8 @@ fn kind(w: &PdfWidget) -> Result<Option<&'static str>, Error> {
         WidgetType::RadioButton => Some("radio"),
         WidgetType::Combobox => Some("combo"),
         WidgetType::Listbox => Some("list"),
-        _ => None, // Schaltflächen, Signaturen: nicht ausfüllbar
+        WidgetType::Signature => Some("sig"), // nur Hinweis im Frontend, nicht ausfüllbar
+        _ => None, // Schaltflächen: nicht ausfüllbar
     })
 }
 
