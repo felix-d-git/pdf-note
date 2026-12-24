@@ -9,6 +9,7 @@ import {
 import { BetweenHorizontalStart, Check, CircleAlert, CircleHelp, ListTodo, ClipboardPaste, Copy, Crop as CropIcon, ImagePlus, RotateCw, Scissors, SendToBack, BringToFront, Move, SlidersHorizontal, SquareX, Trash, Type, X, type LucideIcon } from "lucide-react";
 import { ColorButton } from "./ColorPicker";
 import { CropBox, HANDLE_CURSOR, HANDLES } from "./Crop";
+import { errText } from "./errors";
 import { T } from "./i18n";
 import { comboOf, KEYS } from "./keys";
 import { IconBtn, useOutside } from "./ui";
@@ -1579,7 +1580,13 @@ export function PageView(p: PageProps) {
               <option value="check">{T.checkbox}</option>
               <option value="combo">{T.comboList}</option>
             </select>
-            <input name="name" required autoFocus placeholder={T.fieldName} className="rounded-xs border border-line bg-transparent p-1" />
+            {/* ponytail: „vergeben" kennt nur die Felder dieser Seite; andere Seiten meldet das Backend */}
+            <input name="name" required autoFocus placeholder={T.fieldName} title={T.fieldName}
+              onChange={(e) => {
+                const v = e.currentTarget.value.trim();
+                const code = !v || v.includes(".") ? "FELDNAME_UNGUELTIG" : fields.some((f) => f.name === v) ? `FELDNAME_VERGEBEN: ${v}` : "";
+                e.currentTarget.setCustomValidity(code && errText(code));
+              }} className="rounded-xs border border-line bg-transparent p-1" />
             {newKind === "combo" && <textarea name="options" rows={3} placeholder={T.fieldOptions} className="resize-y rounded-xs border border-line bg-transparent p-1" />}
             <div className="flex gap-2">
               <IconBtn icon={X} label={T.cancel} keys="Esc" text className="ml-auto inline-flex items-center gap-1" onClick={() => setNewf(undefined)} />

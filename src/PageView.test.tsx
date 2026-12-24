@@ -456,7 +456,20 @@ test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), 
   expect(form.querySelector("[name=options]")).not.toBeNull();
   pickKind("check");
   expect(form.querySelector("[name=options]")).toBeNull();
-  (form.querySelector("[name=name]") as HTMLInputElement).value = "K";
+  // ungültiger oder vergebener Name: Popover bleibt offen, nichts wird angelegt
+  const name = form.querySelector("[name=name]") as HTMLInputElement;
+  const type = (v: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(name, v);
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  for (const bad of ["Größe.neu", "   ", FELD.name]) {
+    type(bad);
+    expect(name.validationMessage, bad).not.toBe("");
+    act(() => form.requestSubmit());
+  }
+  expect(host.querySelector("form")).toBe(form);
+  expect(newFields).toEqual([]);
+  type("K");
   act(() => form.requestSubmit());
   expect(newFields.map((f) => f.rect.map((v) => Math.round(v * 10) / 10))).toEqual([[100, 100, 140, 120]]);
 });

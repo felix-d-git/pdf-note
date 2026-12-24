@@ -471,7 +471,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       } catch (e) {
         if (String(e) === "OCR_ABGEBROCHEN") return cancelled();
         if (op.op === "insertFile" && String(e) === "PASSWORT_NOETIG") return fail(T.insertEncrypted(fileName(String(op.path))));
-        return fail(T.pageOpFailed(errText(e)));
+        return fail(op.op === "newField" ? errText(e) : T.pageOpFailed(errText(e)));
       }
     });
   }
