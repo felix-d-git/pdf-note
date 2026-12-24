@@ -461,11 +461,22 @@ async fn recovery_discard(dir: tauri::State<'_, RecoveryDir>, key: String) -> Re
 }
 
 #[tauri::command]
-async fn page_op(w: tauri::State<'_, Worker>, c: tauri::State<'_, OcrCancel>, id: u32, op: pdf::PageOp) -> Result<PageState, String> {
+async fn page_op(app: tauri::AppHandle, w: tauri::State<'_, Worker>, c: tauri::State<'_, OcrCancel>, id: u32, op: pdf::PageOp) -> Result<PageState, String> {
     if matches!(op, pdf::PageOp::Ocr) {
-        return ocr_pages(&w, &c, id).await;
+        use tauri::Emitter;
+        return ocr_pages(&w, &c, id, |done, total| {
+            let _ = app.emit("ocr-progress", OcrProgress { id, done, total });
+        })
+        .await;
     }
     w.run(move |d| doc(d, id)?.page_op(&op)).await
+}
+
+#[derive(Clone, serde::Serialize)]
+struct OcrProgress {
+    id: u32,
+    done: i32,
+    total: i32,
 }
 
 /// Tabs, deren laufende Texterkennung abbrechen soll.
@@ -480,7 +491,7 @@ impl OcrCancel {
 
 /// Texterkennung als ein Auftrag je Seite (nur lesend), dazwischen kommen Rendern & Co. dran; erst am Ende
 /// wird alles in einem Schritt eingefügt (ein Undo-Stand). Abbruch → nichts geändert.
-async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState, String> {
+async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32, progress: impl Fn(i32, i32)) -> Result<PageState, String> {
     cancel.set().remove(&id);
     let (count, edits) = w
         .run(move |d| {
@@ -489,6 +500,7 @@ async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState,
         })
         .await?;
     let mut found = Vec::new();
+    progress(0, count);
     for i in 0..count {
         if cancel.set().contains(&id) {
             return Err(OCR_CANCELLED.into());
@@ -496,6 +508,7 @@ async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState,
         if let Some(words) = w.run(move |d| ocr::page(&doc(d, id)?.doc, i)).await? {
             found.push((i, words));
         }
+        progress(i + 1, count);
     }
     if cancel.set().contains(&id) {
         return Err(OCR_CANCELLED.into());
@@ -747,7 +760,9 @@ mod tests {
             })
             .await
             .unwrap();
-            assert_eq!(ocr_pages(&w, &cancel, 1).await.unwrap().rev, 1);
+            let seen = std::sync::Mutex::new(Vec::new());
+            assert_eq!(ocr_pages(&w, &cancel, 1, |done, total| seen.lock().unwrap().push((done, total))).await.unwrap().rev, 1);
+            assert_eq!(*seen.lock().unwrap(), [(0, 2), (1, 2), (2, 2)]);
             // Abbruch, während die erste Seite läuft: Auftrag davor in die Schlange stellen
             let c = std::sync::Arc::new(OcrCancel::default());
             let c2 = c.clone();
@@ -756,7 +771,7 @@ mod tests {
                 c2.set().insert(1);
             }))
             .unwrap();
-            assert_eq!(ocr_pages(&w, &c, 1).await.err().as_deref(), Some(OCR_CANCELLED));
+            assert_eq!(ocr_pages(&w, &c, 1, |_, _| {}).await.err().as_deref(), Some(OCR_CANCELLED));
             assert_eq!(w.run(|d| Ok(doc(d, 1)?.rev)).await.unwrap(), 1);
         });
         let _ = std::fs::remove_file(path);
