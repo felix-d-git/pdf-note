@@ -30,9 +30,9 @@ export const Settings = z.object({
   /** Seitenleiste offen (ohne Split View; im Split startet sie eingeklappt) */
   side: z.boolean().default(true),
   /** Vorladen: sichtbarer Tab ± Seiten, versteckter Tab ± Seiten, Speichergrenze der Seitenbilder in MB */
-  preload: z.number().int().min(LIMITS.preload.min).max(LIMITS.preload.max).default(25),
-  preloadHidden: z.number().int().min(LIMITS.preloadHidden.min).max(LIMITS.preloadHidden.max).default(5),
-  memMb: z.number().int().min(LIMITS.memMb.min).max(LIMITS.memMb.max).default(1024),
+  preload: z.number().int().min(LIMITS.preload.min).max(LIMITS.preload.max).default(10),
+  preloadHidden: z.number().int().min(LIMITS.preloadHidden.min).max(LIMITS.preloadHidden.max).default(2),
+  memMb: z.number().int().min(LIMITS.memMb.min).max(LIMITS.memMb.max).default(384),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -43,9 +43,9 @@ export const DEFAULT_SETTINGS: Settings = {
   auto: true,
   theme: "dark",
   side: true,
-  preload: 25,
-  preloadHidden: 5,
-  memMb: 1024,
+  preload: 10,
+  preloadHidden: 2,
+  memMb: 384,
 };
 
 const prefersLight = () => globalThis.matchMedia?.("(prefers-color-scheme: light)").matches ?? false;
