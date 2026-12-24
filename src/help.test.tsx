@@ -99,3 +99,15 @@ test("Befehlspalette: Suche DE/EN aus KEYS, Pfeil + Enter löst das Kürzel aus,
   window.removeEventListener("keydown", spy);
   unmount();
 });
+
+test("Hilfe gibt beim Schließen den Fokus an den Auslöser zurück", async () => {
+  const button = document.body.appendChild(document.createElement("button"));
+  button.focus();
+  const { div, unmount } = mount(<Help onClose={() => {}} onTour={() => {}} />);
+  expect(document.activeElement).toBe(div.querySelector("input"));
+  unmount();
+  div.remove();
+  await Promise.resolve();
+  expect(document.activeElement).toBe(button);
+  button.remove();
+});
