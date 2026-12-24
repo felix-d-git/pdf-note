@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import {
-  afterDelete, afterDeleteMany, afterInsert, axesLines, cutStroke, afterMove, afterRotate, box, cropDrag, constrain, cropItem, dashPattern, hitTest, imageItem, imageMime, inPolygon, ItemData, fromData, layerOf, movedIndex, curve,
+  afterDelete, afterDeleteMany, afterInsert, corner, KINDS, localPoint, refit, axesLines, cutStroke, afterMove, afterRotate, box, cropDrag, constrain, cropItem, dashPattern, hitTest, imageItem, imageMime, inPolygon, ItemData, fromData, layerOf, movedIndex, curve,
   recognize, rotateItem, smoothCurve, dragShape, savedWidth, scaleItem, SHAPE_OPTS, shapeProps, solidLines, thumbPick, toData, type InkPoint, type Item, type Kind,
 } from "./ink";
 
@@ -70,6 +70,20 @@ test("Seitenoperationen nummerieren Objekte um", () => {
   // 90° im Uhrzeigersinn, Höhe 100: oben links → oben rechts
   const r = afterRotate([it("line", [[0, 0], [10, 20]])], 0, 100)[0];
   expect(r?.points.map(([x, y]) => [x, y])).toEqual([[100, 0], [80, 10]]);
+});
+
+test("Seite viermal drehen: alle Objektarten wieder wie am Anfang; Text und Bild drehen mit", () => {
+  const all = KINDS.map((k) => it(k, [[10, 20], [50, 30]]));
+  let r = all;
+  for (const h of [200, 100, 200, 100]) r = afterRotate(r, 0, h);
+  expect(r).toEqual(all);
+  const t = afterRotate([it("text", [[10, 20], [50, 30]])], 0, 100)[0] as Item;
+  expect(t.rot).toBe(90);
+  expect(box(t)).toEqual({ x0: 70, y0: 10, x1: 80, y1: 50 }); // Fläche wie die mitgedrehte Seite
+  expect(corner(t)).toEqual([80, 10]);
+  expect(localPoint(t, 78, 13).map(Math.round)).toEqual([3, 2]);
+  // Feld wächst beim Tippen: die Ecke bleibt stehen
+  expect(corner(refit(t, [[0, 0, 0.5], [90, 40, 0.5]])).map(Math.round)).toEqual([80, 10]);
 });
 
 test("Speicherform passt zur Lade-Prüfung", () => {

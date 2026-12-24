@@ -574,9 +574,10 @@ fn add_stamp(doc: &mut PdfDocument, page: &mut PdfPage, rect: Rect, it: &Item) -
     Ok(a)
 }
 
-/// Gedrehtes Bild: MuPDF erzeugt das Stamp-Aussehen bei `update` neu (BBox 0 0 1 1) → danach ersetzen.
+/// Gedrehtes Bild (`deg` im Uhrzeigersinn gegen die PDF-Achsen): MuPDF erzeugt das Stamp-Aussehen bei `update` neu
+/// (BBox 0 0 1 1) → danach ersetzen.
 /// BBox = ungedrehte Größe, /Matrix dreht; PDF bildet die gedrehte BBox auf Rect ab (gleich groß → nur verschoben).
-fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item) -> Result<(), Error> {
+fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item, deg: f32) -> Result<(), Error> {
     let bad = || Error::InvalidArgument("Stamp ohne Aussehen".into());
     let mut ap = annot.object().get_dict("AP")?.ok_or_else(bad)?;
     let res = ap.get_dict("N")?.ok_or_else(bad)?.get_dict("Resources")?.ok_or_else(bad)?;
@@ -588,7 +589,7 @@ fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item) -> Resu
         }
         Ok(a)
     };
-    let (s, c) = (-it.rot.to_radians()).sin_cos(); // PDF: y nach oben → Uhrzeigersinn = negativer Winkel
+    let (s, c) = (-deg.to_radians()).sin_cos(); // PDF: y nach oben → Uhrzeigersinn = negativer Winkel
     let (bbox, m) = (arr(&[0.0, 0.0, w, h])?, arr(&[c, s, -s, c, 0.0, 0.0])?);
     let mut form = doc.new_dict()?;
     form.dict_put("Type", PdfObject::new_name("XObject")?)?;
@@ -657,6 +658,16 @@ fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Opti
         Rect::new(a.x.min(c.x), a.y.min(c.y), a.x.max(c.x), a.y.max(c.y))
     };
     let width = it.width.clamp(0.1, 200.0);
+    // gedreht (Bild, Text): umschließendes Rechteck der gedrehten Ecken um die Mitte
+    let turned = || {
+        let r = rect();
+        let (cx, cy, hw, hh) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0, (r.x1 - r.x0) / 2.0, (r.y1 - r.y0) / 2.0);
+        let (s, c) = it.rot.to_radians().sin_cos();
+        let (ex, ey) = (hw * c.abs() + hh * s.abs(), hw * s.abs() + hh * c.abs());
+        Rect::new(cx - ex, cy - ey, cx + ex, cy + ey)
+    };
+    // Anzeigedrehung der Seite: das Aussehen liegt in PDF-Achsen und wird mit der Seite mitgedreht
+    let page_deg = page.rotation()? as f32;
     let mut annot = match it.kind {
         Kind::Ink | Kind::Marker => page.add_ink_annotation([it.points.iter().map(pt)])?,
         Kind::Line | Kind::Arrow => {
@@ -673,18 +684,14 @@ fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Opti
         }
         Kind::Ellipse => page.add_circle_annotation(rect())?,
         Kind::Text => {
-            let mut a = page.add_free_text_annotation(rect(), &it.text)?;
+            let mut a = page.add_free_text_annotation(turned(), &it.text)?;
+            // FreeText /Rotate zählt gegen den Uhrzeigersinn; MuPDF setzt sonst die Seitendrehung (Text waagrecht)
+            let rot = ((page_deg - it.rot) / 90.0).round() as i32 * 90;
+            a.object().dict_put("Rotate", PdfObject::new_int(rot.rem_euclid(360))?)?;
             a.set_default_appearance("Helv", it.size.clamp(2.0, 200.0), Some(rgb(it.color)))?;
             a
         }
-        Kind::Image => {
-            // gedreht: umschließendes Rechteck der gedrehten Ecken um die Mitte
-            let r = rect();
-            let (cx, cy, hw, hh) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0, (r.x1 - r.x0) / 2.0, (r.y1 - r.y0) / 2.0);
-            let (s, c) = it.rot.to_radians().sin_cos();
-            let (ex, ey) = (hw * c.abs() + hh * s.abs(), hw * s.abs() + hh * c.abs());
-            add_stamp(doc, page, Rect::new(cx - ex, cy - ey, cx + ex, cy + ey), it)?
-        }
+        Kind::Image => add_stamp(doc, page, turned(), it)?,
         Kind::Highlight => {
             let mut a = page.create_annotation(mupdf::pdf::PdfAnnotationType::Highlight)?;
             let quads: Vec<Quad> = it.points.chunks_exact(2).map(|r| {
@@ -723,8 +730,9 @@ fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Opti
     if it.kind == Kind::Marker {
         set_multiply(&annot)?;
     }
-    if it.kind == Kind::Image && it.rot != 0.0 {
-        rotate_stamp(doc, &annot, it)?;
+    let deg = (it.rot - page_deg).rem_euclid(360.0);
+    if it.kind == Kind::Image && deg != 0.0 {
+        rotate_stamp(doc, &annot, it, deg)?;
     }
     if matches!(it.kind, Kind::Axes | Kind::Solid) {
         lines_ap(doc, page, &annot, it)?;
@@ -1712,6 +1720,48 @@ mod tests {
         // ungerade Punktzahl ist kein Highlight
         assert!(add_items(&mut doc, &[item(Kind::Highlight, vec![[1.0, 1.0, 0.5], [2.0, 2.0, 0.5], [3.0, 3.0, 0.5]])], true).is_err());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn seite_drehen_text_und_bild_liegen_gleich() {
+        use base64::Engine;
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size { width: 200.0, height: 300.0 }).unwrap();
+        let text = Item { text: "Hallo Welt\nzwei".into(), size: 18.0, ..item(Kind::Text, vec![[20.0, 30.0, 0.5], [150.0, 90.0, 0.5]]) };
+        let image = base64::engine::general_purpose::STANDARD.encode(test_png().0);
+        let img = Item { image, ..item(Kind::Image, vec![[30.0, 150.0, 0.5], [120.0, 210.0, 0.5]]) };
+        let shot = |items: &[Item], doc: &PdfDocument, name: &str| {
+            let path = tmp(name);
+            save(doc, items, &path, false, Crypt::Keep).unwrap();
+            let back = open(&path).unwrap();
+            let pix = back.load_page(0).unwrap().to_pixmap(&Matrix::IDENTITY, &Colorspace::device_rgb(), false, true).unwrap();
+            let taken = take_own(&back, 0..1).unwrap();
+            let _ = std::fs::remove_file(path);
+            (pix, taken)
+        };
+        let items = [text, img];
+        let (a, _) = shot(&items, &doc, "drehen-a");
+        page_op(&mut doc, &PageOp::Rotate { index: 0 }).unwrap();
+        // wie `afterRotate` im Frontend: Mitte wandert mit der Seite (Höhe vorher 300), rot + 90
+        let turned: Vec<Item> = items.iter().map(|it| {
+            let [p, q] = [it.points[0], it.points[1]];
+            let (cx, cy) = ((p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0);
+            let (dx, dy) = (300.0 - cy - cx, cx - cy);
+            Item { rot: 90.0, points: vec![[p[0] + dx, p[1] + dy, 0.5], [q[0] + dx, q[1] + dy, 0.5]], ..it.clone() }
+        }).collect();
+        let (b, taken) = shot(&turned, &doc, "drehen-b");
+        assert!(taken.iter().all(|i| i.rot == 90.0) && taken.len() == 2, "wieder bearbeitbar");
+        assert_eq!((b.width(), b.height()), (a.height(), a.width()));
+        let (mut dark, mut differs) = (0, 0);
+        for y in 0..a.height() {
+            for x in 0..a.width() {
+                let p = a.pixel(x as i32, y as i32).unwrap().components()[0];
+                let q = b.pixel((a.height() - 1 - y) as i32, x as i32).unwrap().components()[0];
+                dark += (p < 128) as i32;
+                differs += (p.abs_diff(q) > 128) as i32;
+            }
+        }
+        assert!(dark > 500 && differs < dark / 10, "Lage zum Seiteninhalt: {differs} von {dark}");
     }
 
     #[test]
