@@ -1,5 +1,6 @@
 # Windows-Build + Checks. Kein Release-Upload, keine Secrets.
-# npm run test:data fehlt bewusst: testdata/pdfs/ ist gitignored.
+# npm run test:data fehlt bewusst: testdata/pdfs/ ist gitignored. Speichern → Neu-Öffnen prüft in der CI
+# src-tauri/tests/generated.rs mit selbst erzeugten PDFs (Teil von cargo test).
 name: windows
 
 on:

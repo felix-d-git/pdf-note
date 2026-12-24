@@ -370,7 +370,7 @@ fn candidates(p: &Paths, t: &Text, width: f32) -> Vec<Cand> {
 pub fn detect(doc: &PdfDocument, index: i32) -> Result<Vec<NewField>, String> {
     let err = |e: Error| e.to_string();
     if !(0..doc.page_count().map_err(err)?).contains(&index) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     if crate::pdf::is_scan(doc, index).map_err(err)? {
         return Ok(Vec::new());

@@ -104,7 +104,7 @@ impl Open {
         // flach über die offene Datei: eigene Objekte wären danach doppelt (eingebrannt + bearbeitbar);
         // Passwort nur für eine neue Datei: die offene bleibt unberührt
         if (flat || password.is_some()) && own {
-            return Err("Einbrennen/Passwort nicht über die offene Datei speichern".into());
+            return Err("NICHT_UEBER_OFFENE_DATEI".into());
         }
         if own && self.detached {
             return Err(SAVE_AS_ONLY.into());
@@ -122,7 +122,7 @@ impl Open {
         // `pdf::save` arbeitet auf einer Kopie: nach einer Panik bleibt höchstens die Temp-Datei → weg damit
         catch_unwind(AssertUnwindSafe(|| pdf::save(&self.doc, items, dest, flat, crypt))).unwrap_or_else(|_| {
             let _ = std::fs::remove_file(pdf::tmp_path(dest));
-            Err("Interner Fehler beim Speichern".into())
+            Err("INTERNER_FEHLER_SPEICHERN".into())
         })?;
         if own {
             self.stamp = file_stamp(&self.path);
@@ -159,7 +159,7 @@ impl Open {
     /// Mehrere Felder (Seite, Feld) in einem Undo-Schritt; ein Fehler → keines.
     pub fn form_create(&mut self, fields: &[(i32, form::NewField)]) -> Result<PageState, String> {
         if fields.is_empty() {
-            return Err("keine Felder".into());
+            return Err("KEINE_FELDER".into());
         }
         // ponytail: `create` liest je Feld alle Feldnamen des Dokuments; bündeln, wenn große PDFs haken
         self.apply(|d| fields.iter().try_for_each(|(page, f)| form::create(d, *page, f)).map(|()| pdf::OpResult::default()))
@@ -175,7 +175,7 @@ impl Open {
             let r = f(&mut self.doc)?;
             Ok((r, pdf::to_bytes(&self.doc)?))
         }))
-        .unwrap_or_else(|_| Err("Interner Fehler, voriger Stand wurde geladen".to_string()));
+        .unwrap_or_else(|_| Err("INTERNER_FEHLER".to_string()));
         let (r, bytes) = match res {
             Ok(x) => x,
             Err(e) => {
@@ -198,7 +198,7 @@ impl Open {
     }
 
     pub fn load(&mut self, rev: usize) -> Result<(), String> {
-        let bytes = self.snaps.get(rev).and_then(Option::as_ref).ok_or("Stand nicht mehr verfügbar")?;
+        let bytes = self.snaps.get(rev).and_then(Option::as_ref).ok_or("STAND_NICHT_VERFUEGBAR")?;
         self.doc = PdfDocument::from_bytes(bytes).map_err(|e| e.to_string())?;
         self.rev = rev;
         self.edits += 1;
@@ -264,7 +264,7 @@ impl Worker {
         tauri::async_runtime::spawn_blocking(move || rx.recv())
             .await
             .map_err(|e| e.to_string())?
-            .map_err(|_| "PDF-Auftrag abgebrochen".to_string())?
+            .map_err(|_| "PDF_AUFTRAG_ABGEBROCHEN".to_string())?
     }
 }
 
@@ -275,8 +275,20 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
+/// Fehlertext: das Schreibziel gehört zu einem anderen offenen Dokument.
+pub const TARGET_OPEN: &str = "ZIEL_OFFEN";
+
+/// Nie still über eine andere offene Datei schreiben; `id` darf sein eigenes Ziel (Strg+S).
+fn free_target(d: &Docs, id: Option<u32>, target: &Path) -> Result<(), String> {
+    let own = id.and_then(|i| d.get(&i)).is_some_and(|o| same_file(target, &o.path));
+    if !own && d.iter().any(|(k, o)| Some(*k) != id && same_file(target, &o.path)) {
+        return Err(TARGET_OPEN.into());
+    }
+    Ok(())
+}
+
 fn doc(d: &mut Docs, id: u32) -> Result<&mut Open, String> {
-    d.get_mut(&id).ok_or_else(|| "PDF nicht geöffnet".into())
+    d.get_mut(&id).ok_or_else(|| "PDF_NICHT_GEOEFFNET".into())
 }
 
 #[tauri::command]
@@ -333,6 +345,9 @@ async fn save_pdf(
     password: Option<String>,
 ) -> Result<bool, String> {
     w.run(move |d| {
+        if let Some(t) = &target {
+            free_target(d, Some(id), t)?;
+        }
         let o = doc(d, id)?;
         o.save(&items, target.as_deref(), flat, force, password.as_deref())?;
         // `true`: die Kopie gilt als gespeicherter Stand (wiederhergestellt ohne Original)
@@ -446,11 +461,22 @@ async fn recovery_discard(dir: tauri::State<'_, RecoveryDir>, key: String) -> Re
 }
 
 #[tauri::command]
-async fn page_op(w: tauri::State<'_, Worker>, c: tauri::State<'_, OcrCancel>, id: u32, op: pdf::PageOp) -> Result<PageState, String> {
+async fn page_op(app: tauri::AppHandle, w: tauri::State<'_, Worker>, c: tauri::State<'_, OcrCancel>, id: u32, op: pdf::PageOp) -> Result<PageState, String> {
     if matches!(op, pdf::PageOp::Ocr) {
-        return ocr_pages(&w, &c, id).await;
+        use tauri::Emitter;
+        return ocr_pages(&w, &c, id, |done, total| {
+            let _ = app.emit("ocr-progress", OcrProgress { id, done, total });
+        })
+        .await;
     }
     w.run(move |d| doc(d, id)?.page_op(&op)).await
+}
+
+#[derive(Clone, serde::Serialize)]
+struct OcrProgress {
+    id: u32,
+    done: i32,
+    total: i32,
 }
 
 /// Tabs, deren laufende Texterkennung abbrechen soll.
@@ -465,7 +491,7 @@ impl OcrCancel {
 
 /// Texterkennung als ein Auftrag je Seite (nur lesend), dazwischen kommen Rendern & Co. dran; erst am Ende
 /// wird alles in einem Schritt eingefügt (ein Undo-Stand). Abbruch → nichts geändert.
-async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState, String> {
+async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32, progress: impl Fn(i32, i32)) -> Result<PageState, String> {
     cancel.set().remove(&id);
     let (count, edits) = w
         .run(move |d| {
@@ -474,6 +500,7 @@ async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState,
         })
         .await?;
     let mut found = Vec::new();
+    progress(0, count);
     for i in 0..count {
         if cancel.set().contains(&id) {
             return Err(OCR_CANCELLED.into());
@@ -481,6 +508,7 @@ async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState,
         if let Some(words) = w.run(move |d| ocr::page(&doc(d, id)?.doc, i)).await? {
             found.push((i, words));
         }
+        progress(i + 1, count);
     }
     if cancel.set().contains(&id) {
         return Err(OCR_CANCELLED.into());
@@ -488,7 +516,7 @@ async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState,
     w.run(move |d| {
         let o = doc(d, id)?;
         if o.edits != edits {
-            return Err("Dokument wurde während der Texterkennung geändert".into());
+            return Err("DOKUMENT_GEAENDERT".into());
         }
         o.apply(|d| Ok(pdf::OpResult { warning: ocr::finish(d, &found)?, ..Default::default() }))
     })
@@ -550,7 +578,9 @@ async fn form_create(w: tauri::State<'_, Worker>, id: u32, fields: Vec<(i32, for
 
 /// Neue Notiz-PDF anlegen (danach öffnet das Frontend sie als Tab).
 #[tauri::command]
-async fn new_pdf(path: PathBuf) -> Result<(), String> {
+async fn new_pdf(w: tauri::State<'_, Worker>, path: PathBuf) -> Result<(), String> {
+    let p = path.clone();
+    w.run(move |d| free_target(d, None, &p)).await?;
     blocking(move || notebook::new_pdf(&path)).await
 }
 
@@ -730,7 +760,9 @@ mod tests {
             })
             .await
             .unwrap();
-            assert_eq!(ocr_pages(&w, &cancel, 1).await.unwrap().rev, 1);
+            let seen = std::sync::Mutex::new(Vec::new());
+            assert_eq!(ocr_pages(&w, &cancel, 1, |done, total| seen.lock().unwrap().push((done, total))).await.unwrap().rev, 1);
+            assert_eq!(*seen.lock().unwrap(), [(0, 2), (1, 2), (2, 2)]);
             // Abbruch, während die erste Seite läuft: Auftrag davor in die Schlange stellen
             let c = std::sync::Arc::new(OcrCancel::default());
             let c2 = c.clone();
@@ -739,10 +771,33 @@ mod tests {
                 c2.set().insert(1);
             }))
             .unwrap();
-            assert_eq!(ocr_pages(&w, &c, 1).await.err().as_deref(), Some(OCR_CANCELLED));
+            assert_eq!(ocr_pages(&w, &c, 1, |_, _| {}).await.err().as_deref(), Some(OCR_CANCELLED));
             assert_eq!(w.run(|d| Ok(doc(d, 1)?.rev)).await.unwrap(), 1);
         });
         let _ = std::fs::remove_file(path);
+    }
+
+    /// „Speichern unter“ / Kopie auf eine andere offene Datei: abgelehnt, nichts ändert sich.
+    #[test]
+    fn ziel_offen() {
+        let dir = std::env::temp_dir().join(format!("pdf-note-unit-ziel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.pdf"), dir.join("b.pdf"));
+        pdf_at(&a);
+        pdf_at(&b);
+        let mut docs = Docs::new();
+        docs.insert(1, Open::open(a.clone(), None).unwrap().0);
+        docs.insert(2, Open::open(b.clone(), None).unwrap().0);
+        // andere Schreibweise desselben Pfads
+        let alias = dir.join(".").join("B.PDF");
+        for t in [&b, &alias] {
+            assert_eq!(free_target(&docs, Some(1), t), Err(TARGET_OPEN.into()));
+            assert_eq!(free_target(&docs, None, t), Err(TARGET_OPEN.into()));
+        }
+        assert_eq!(free_target(&docs, Some(1), &a), Ok(()));
+        assert_eq!(free_target(&docs, Some(1), &dir.join("neu.pdf")), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

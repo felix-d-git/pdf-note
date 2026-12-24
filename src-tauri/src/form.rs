@@ -109,12 +109,12 @@ pub fn fields(doc: &PdfDocument, index: i32) -> Result<Vec<Field>, String> {
 pub fn set(doc: &mut PdfDocument, page: i32, xref: i32, value: &str) -> Result<(), String> {
     let err = |e: Error| e.to_string();
     let p = doc.load_pdf_page(page).map_err(err)?;
-    let mut w = p.load_widget(xref).map_err(err)?.ok_or("Feld nicht gefunden")?;
+    let mut w = p.load_widget(xref).map_err(err)?.ok_or("FELD_NICHT_GEFUNDEN")?;
     if w.is_readonly().map_err(err)? {
-        return Err("Feld ist schreibgeschützt".into());
+        return Err("FELD_SCHREIBGESCHUETZT".into());
     }
     if !w.set_value(doc, value, true).map_err(err)? {
-        return Err("Wert abgelehnt".into());
+        return Err("WERT_ABGELEHNT".into());
     }
     w.update().map_err(err)?;
     Ok(())
@@ -186,10 +186,10 @@ fn ensure_font(doc: &mut PdfDocument, form: &mut PdfObject, key: &str, base: &st
 
 /// Feld muss auf der Seite liegen und mindestens 4 pt groß sein.
 fn check_rect(doc: &PdfDocument, page: i32, [x0, y0, x1, y1]: [f32; 4]) -> Result<(), String> {
-    let size = *crate::pdf::page_sizes(doc).map_err(|e| e.to_string())?.get(page as usize).ok_or("ungültige Seite")?;
+    let size = *crate::pdf::page_sizes(doc).map_err(|e| e.to_string())?.get(page as usize).ok_or("UNGUELTIGE_SEITE")?;
     let ok = [x0, y0, x1, y1].iter().all(|v| v.is_finite()) && x1 - x0 >= 4.0 && y1 - y0 >= 4.0
         && x0 >= -1.0 && y0 >= -1.0 && x1 <= size[0] + 1.0 && y1 <= size[1] + 1.0;
-    if ok { Ok(()) } else { Err("Feld liegt nicht auf der Seite oder ist zu klein".into()) }
+    if ok { Ok(()) } else { Err("FELD_AUSSERHALB".into()) }
 }
 
 /// Feld verschieben/skalieren (`rect` in App-Koordinaten); Erscheinungsbild wird neu erzeugt.
@@ -197,9 +197,9 @@ pub fn place(doc: &mut PdfDocument, page: i32, xref: i32, rect: [f32; 4]) -> Res
     check_rect(doc, page, rect)?;
     let err = |e: Error| e.to_string();
     let mut p = doc.load_pdf_page(page).map_err(err)?;
-    let w = p.load_widget(xref).map_err(err)?.ok_or("Feld nicht gefunden")?;
+    let w = p.load_widget(xref).map_err(err)?.ok_or("FELD_NICHT_GEFUNDEN")?;
     if w.is_readonly().map_err(err)? {
-        return Err("Feld ist schreibgeschützt".into());
+        return Err("FELD_SCHREIBGESCHUETZT".into());
     }
     let mut a = w.into_annotation();
     let [x0, y0, x1, y1] = rect;
@@ -212,7 +212,7 @@ pub fn place(doc: &mut PdfDocument, page: i32, xref: i32, rect: [f32; 4]) -> Res
 pub fn create(doc: &mut PdfDocument, page: i32, f: &NewField) -> Result<(), String> {
     let name = f.name.trim();
     if name.is_empty() || name.contains('.') {
-        return Err("Feldname fehlt oder enthält einen Punkt".into());
+        return Err("FELDNAME_UNGUELTIG".into());
     }
     let [x0, y0, x1, y1] = f.rect;
     check_rect(doc, page, f.rect)?;
@@ -224,12 +224,12 @@ pub fn create(doc: &mut PdfDocument, page: i32, f: &NewField) -> Result<(), Stri
         "multiline" => ("Tx", 1 << 12, text_da.as_str()),
         "check" => ("Btn", 0, "/ZaDb 0 Tf 0 g"),
         "combo" if !options.is_empty() => ("Ch", 1 << 17, text_da.as_str()),
-        "combo" => return Err("Auswahlliste braucht mindestens eine Option".into()),
-        _ => return Err("unbekannte Feldart".into()),
+        "combo" => return Err("AUSWAHL_OHNE_OPTION".into()),
+        _ => return Err("FELDART_UNBEKANNT".into()),
     };
     let mut run = || -> Result<Result<(), String>, Error> {
         if all_names(doc)?.iter().any(|n| n == name) {
-            return Ok(Err(format!("Feldname „{name}\" ist schon vergeben")));
+            return Ok(Err(format!("FELDNAME_VERGEBEN: {name}")));
         }
         let (mut form, mut fields) = acroform(doc)?;
         ensure_font(doc, &mut form, "Helv", "Helvetica")?;
@@ -303,7 +303,7 @@ fn drop_ref(arr: &mut PdfObject, num: i32) -> Result<(), Error> {
 pub fn delete(doc: &mut PdfDocument, page: i32, xref: i32) -> Result<(), String> {
     let run = || -> Result<Result<(), String>, Error> {
         let mut p = doc.load_pdf_page(page)?;
-        let Some(w) = p.load_widget(xref)? else { return Ok(Err("Feld nicht gefunden".into())) };
+        let Some(w) = p.load_widget(xref)? else { return Ok(Err("FELD_NICHT_GEFUNDEN".into())) };
         let parent = w.annotation().object().get_dict("Parent")?;
         let mut owner = parent.as_ref().and_then(|x| x.resolve().ok().flatten()).or(parent.clone());
         let mut lists = Vec::new();

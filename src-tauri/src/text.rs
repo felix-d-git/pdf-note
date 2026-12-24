@@ -124,7 +124,7 @@ pub struct CharLine {
 pub fn chars(doc: &PdfDocument, index: i32) -> Result<Vec<CharLine>, String> {
     let err = |e: Error| e.to_string();
     if !(0..doc.page_count().map_err(err)?).contains(&index) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     let page = doc.load_page(index).map_err(err)?;
     let b = page.bounds().map_err(err)?;
@@ -221,13 +221,13 @@ fn group(lines: Vec<Line>) -> Vec<Para> {
 fn check_page(doc: &PdfDocument, index: i32) -> Result<(), String> {
     let err = |e: Error| e.to_string();
     if !(0..doc.page_count().map_err(err)?).contains(&index) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     if crate::pdf::is_scan(doc, index).map_err(err)? {
-        return Err("Scan-Seite: kein Text".into());
+        return Err("SCAN_SEITE".into());
     }
     if crate::notebook::markdown(doc, index)?.is_some() {
-        return Err("Markdown-Seite: Text im Markdown-Editor ändern".into());
+        return Err("MARKDOWN_SEITE".into());
     }
     Ok(())
 }
@@ -235,7 +235,7 @@ fn check_page(doc: &PdfDocument, index: i32) -> Result<(), String> {
 /// Absätze einer Seite in Lesereihenfolge. Scan- und Markdown-Seiten: keine.
 pub fn paragraphs(doc: &PdfDocument, index: i32) -> Result<Vec<Para>, String> {
     match check_page(doc, index) {
-        Err(e) if e.starts_with("Scan") || e.starts_with("Markdown") => return Ok(Vec::new()),
+        Err(e) if e == "SCAN_SEITE" || e == "MARKDOWN_SEITE" => return Ok(Vec::new()),
         r => r?,
     }
     Ok(group(lines(&doc.load_pdf_page(index).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?))
@@ -660,17 +660,17 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
         && e.color.is_none_or(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
         && e.text.chars().count() <= 20_000;
     if !ok {
-        return Err("ungültige Textänderung".into());
+        return Err("UNGUELTIGE_TEXTAENDERUNG".into());
     }
     let page = doc.load_pdf_page(index).map_err(err)?;
     let all = lines(&page).map_err(err)?;
     let paras = group(all.clone());
-    let p = paras.get(e.para).ok_or("Absatz nicht gefunden")?;
+    let p = paras.get(e.para).ok_or("ABSATZ_NICHT_GEFUNDEN")?;
     let others: Vec<[f32; 4]> = all.iter().filter(|l| !p.lines.iter().any(|m| m.bbox == l.bbox && m.text == l.text)).map(|l| l.bbox).collect();
 
     // alten Text entfernen: schmales Band je Zeile (Grundlinie bis Mittellänge) trifft nur Glyphen dieser Zeile
     let base = base_matrix(&page).map_err(err)?;
-    let inv = base.invert().ok_or("Seite nicht abbildbar")?;
+    let inv = base.invert().ok_or("SEITE_NICHT_ABBILDBAR")?;
     let b = page.bounds().map_err(err)?;
     let bands: Vec<Rect> = p.lines.iter().map(|l| Rect::new(l.bbox[0] + b.x0, l.base - 0.5 * l.size + b.y0, l.bbox[2] + b.x0, l.base + 0.05 * l.size + b.y0)).collect();
     drop(page); // sonst liefert MuPDF beim Neuladen dieselbe Seite samt Anmerkungsliste
@@ -697,13 +697,13 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
             let fam = e.font.unwrap_or(if mono { Family::Mono } else if serif { Family::Serif } else { Family::Sans });
             let name = SUBSTITUTES[fam as usize][bold as usize + 2 * italic as usize];
             if e.font.is_none() {
-                notes.push(format!("Ersatzschrift {name}: Originalschrift hat nicht alle Zeichen"));
+                notes.push(format!("ERSATZSCHRIFT: {name}"));
             }
             substitute(doc, &page, name, text, &mut missing).map_err(err)?
         }
     };
     if !missing.is_empty() {
-        notes.push(format!("Zeichen fehlen in der Schrift: {}", missing.iter().collect::<String>()));
+        notes.push(format!("ZEICHEN_FEHLEN: {}", missing.iter().collect::<String>()));
     }
 
     // Umbruch im alten Absatzrahmen
@@ -735,7 +735,7 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
     let off = boxes.iter().any(|r| r[0] < 0.0 || r[1] < 0.0 || r[2] > pw + 0.5 || r[3] > ph);
     let hit = boxes.iter().any(|r| others.iter().any(|o| overlaps(*r, [o[0] + 0.5, o[1] + 0.2 * size, o[2] - 0.5, o[3] - 0.2 * size])));
     if hit || off {
-        notes.insert(0, "Absatz läuft über (überdeckt anderen Text oder den Seitenrand) – Strg+Z nimmt es zurück".into());
+        notes.insert(0, "ABSATZ_LAEUFT_UEBER".into());
     }
 
     let mut s = b"q\n".to_vec();
@@ -744,7 +744,7 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
     s.extend(emit(&set, &fonts, size, e.color.unwrap_or(p.color), &inv).into_bytes());
     let stream = doc.add_stream(&mupdf::Buffer::from_bytes(&s).map_err(err)?, None, false).map_err(err)?;
     page.object().dict_put("Contents", stream).map_err(err)?;
-    Ok((!notes.is_empty()).then(|| notes.join("; ")))
+    Ok((!notes.is_empty()).then(|| notes.join("\n")))
 }
 
 /// Absätze `paras` (Indizes wie `paragraphs`) um (`dx`, `dy`) verschieben oder löschen. Nach jeder Änderung
@@ -752,18 +752,18 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
 pub fn move_paras(doc: &mut PdfDocument, index: i32, paras: &[usize], dx: f32, dy: f32, delete: bool) -> Result<Option<String>, String> {
     let before = paragraphs(doc, index)?;
     // einzeilig: Rahmen etwas weiter, sonst bricht die breitere Ersatzschrift die Zeile beim bloßen Verschieben um
-    let targets = paras.iter().map(|&i| before.get(i).map(|p| (p.text.clone(), p.bbox, (p.bbox[3] - p.bbox[1] < 1.6 * p.size).then(|| (p.bbox[2] - p.bbox[0]) * 1.3 + 2.0 * p.size))).ok_or("Absatz nicht gefunden")).collect::<Result<Vec<_>, _>>()?;
+    let targets = paras.iter().map(|&i| before.get(i).map(|p| (p.text.clone(), p.bbox, (p.bbox[3] - p.bbox[1] < 1.6 * p.size).then(|| (p.bbox[2] - p.bbox[0]) * 1.3 + 2.0 * p.size))).ok_or("ABSATZ_NICHT_GEFUNDEN")).collect::<Result<Vec<_>, _>>()?;
     // vorderster in Schieberichtung zuerst: sonst „überdeckt" ein Absatz die noch nicht verschobenen Mitläufer
     let ahead = |b: &[f32; 4]| (b[0] + b[2]) * dx + (b[1] + b[3]) * dy;
     let mut targets = targets;
     targets.sort_by(|a, b| ahead(&b.1).total_cmp(&ahead(&a.1)));
     let mut notes = Vec::new();
     for (text, bb, width) in targets {
-        let i = paragraphs(doc, index)?.iter().position(|p| p.text == text && p.bbox.iter().zip(bb).all(|(a, b)| (a - b).abs() < 0.5)).ok_or("Absatz nicht gefunden")?;
+        let i = paragraphs(doc, index)?.iter().position(|p| p.text == text && p.bbox.iter().zip(bb).all(|(a, b)| (a - b).abs() < 0.5)).ok_or("ABSATZ_NICHT_GEFUNDEN")?;
         let e = if delete { TextEdit { para: i, ..Default::default() } } else { TextEdit { para: i, text, dx, dy, width, ..Default::default() } };
         notes.extend(edit(doc, index, &e)?);
     }
-    Ok((!notes.is_empty()).then(|| notes.join("; ")))
+    Ok((!notes.is_empty()).then(|| notes.join("\n")))
 }
 
 #[cfg(test)]
@@ -881,8 +881,8 @@ mod tests {
         let mut d = doc_with(PAGE);
         // € fehlt in F1 (Breiten nur bis 126) → Helvetica-Ersatz eingebettet; 漢 hat auch der Ersatz nicht
         let w = edit(&mut d, 0, &edit_of(1, "Preis 5 € 漢")).unwrap().unwrap();
-        assert!(w.contains("Ersatzschrift Helvetica") && w.contains("Zeichen fehlen") && w.contains('漢'), "{w}");
-        assert!(!w.contains("läuft über"), "{w}");
+        assert!(w.contains("ERSATZSCHRIFT: Helvetica") && w.contains("ZEICHEN_FEHLEN") && w.contains('漢'), "{w}");
+        assert!(!w.contains("ABSATZ_LAEUFT_UEBER"), "{w}");
         let p = paragraphs(&d, 0).unwrap();
         assert_eq!(p[1].text, "Preis 5 €");
         // zweite Änderung nutzt dieselbe Ersatzschrift-Ressource, ohne erneuten Hinweis
@@ -893,7 +893,7 @@ mod tests {
         // viel längerer Text wächst in den Absatz darunter
         let long = "Wort ".repeat(60);
         let w = edit(&mut d, 0, &edit_of(0, &long)).unwrap().unwrap_or_default();
-        assert!(w.contains("läuft über"), "{w}");
+        assert!(w.contains("ABSATZ_LAEUFT_UEBER"), "{w}");
     }
 
     #[test]
@@ -918,7 +918,7 @@ mod tests {
         assert!(p.iter().any(|p| p.text == "Zweiter Absatz" && (p.lines[0].base - 140.0).abs() < 0.5), "{p:?}");
         // allein verschoben überdeckt Absatz 0 den stehenden Absatz 1 wirklich
         let mut d = doc_with(PAGE);
-        assert!(move_paras(&mut d, 0, &[0], 0.0, 50.0, false).unwrap().is_some_and(|w| w.contains("läuft über")));
+        assert!(move_paras(&mut d, 0, &[0], 0.0, 50.0, false).unwrap().is_some_and(|w| w.contains("ABSATZ_LAEUFT_UEBER")));
     }
 
     #[test]

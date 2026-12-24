@@ -104,9 +104,9 @@ pub struct Word {
 /// der PDF), sofort wieder gelöscht; deren unsichtbarer Text liefert Wörter samt Lage.
 fn recognize(doc: &PdfDocument, index: i32, datadir: &Path, tmpdir: &Path) -> Result<Vec<Word>, String> {
     let dir = ascii(plain(datadir));
-    let dir_s = dir.to_str().filter(|s| !s.contains(',')).ok_or("OCR-Sprachdaten: Pfad nicht verwendbar")?;
+    let dir_s = dir.to_str().filter(|s| !s.contains(',')).ok_or("OCR_PFAD_UNBRAUCHBAR")?;
     if !dir.join("deu.traineddata").is_file() {
-        return Err("OCR-Sprachdaten fehlen".into());
+        return Err("OCR_DATEN_FEHLEN".into());
     }
     let page = doc.load_page(index).map_err(err)?;
     let b = page.bounds().map_err(err)?;
@@ -180,10 +180,10 @@ pub fn finish(doc: &mut PdfDocument, found: &[(i32, Vec<Word>)]) -> Result<Optio
         done += 1;
     }
     Ok(Some(match (done, empty) {
-        (0, 0) => "Alle Seiten haben bereits Text – nichts zu erkennen".into(),
-        (d, 0) => format!("Text auf {d} Seite(n) erkannt"),
-        (0, e) => format!("Auf {e} Seite(n) ohne Text nichts erkannt"),
-        (d, e) => format!("Text auf {d} Seite(n) erkannt, auf {e} Seite(n) nichts gefunden"),
+        (0, 0) => "OCR_NICHTS_ZU_TUN".into(),
+        (d, 0) => format!("OCR_ERKANNT: {d}"),
+        (0, e) => format!("OCR_LEER: {e}"),
+        (d, e) => format!("OCR_ERKANNT: {d}\nOCR_LEER: {e}"),
     }))
 }
 
@@ -204,7 +204,7 @@ fn embed(doc: &mut PdfDocument, index: i32, words: &[Word]) -> Result<(), String
     let page = doc.load_pdf_page(index).map_err(err)?;
     let all: String = words.iter().map(|w| w.text.as_str()).collect();
     let fonts = substitute(doc, &page, "Helvetica", &all, &mut Vec::new()).map_err(err)?;
-    let inv = base_matrix(&page).map_err(err)?.invert().ok_or("Seite nicht abbildbar")?;
+    let inv = base_matrix(&page).map_err(err)?.invert().ok_or("SEITE_NICHT_ABBILDBAR")?;
     let mut s = b"q\n".to_vec();
     s.extend(contents(&page).map_err(err)?);
     let mut t = format!("\nQ\nBT\n3 Tr\n/{} 1 Tf\n", fonts.keys[0]);
@@ -289,7 +289,7 @@ mod tests {
         let before = crate::pdf::render_png(&d, 0, 0.5).unwrap();
 
         let note = ocr(&mut d).unwrap().unwrap();
-        assert!(note.contains("1 Seite"), "{note}");
+        assert_eq!(note, "OCR_ERKANNT: 1");
         let text = crate::pdf::page_texts(&d).unwrap().join(" ");
         for w in ["Rechnung", "4711", "Hello", "World"] {
             assert!(text.contains(w), "„{w}“ fehlt in {text:?}");
@@ -301,6 +301,6 @@ mod tests {
         let chars: String = crate::text::chars(&d, 0).unwrap().into_iter().map(|l| l.text).collect();
         assert!(chars.contains("4711"), "{chars:?}");
         // zweiter Lauf: Seite hat jetzt Text → nichts doppelt
-        assert!(ocr(&mut d).unwrap().unwrap().contains("bereits Text"));
+        assert!(ocr(&mut d).unwrap().unwrap().contains("OCR_NICHTS_ZU_TUN"));
     }
 }

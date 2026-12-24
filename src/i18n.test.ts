@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { STRINGS, T } from "./i18n";
 import { describe as binding } from "./settings";
 
-const sources = import.meta.glob<string>(["./*.{ts,tsx}", "!./*.test.*", "!./{i18n,help,tour,keys,math}.{ts,tsx}"], { query: "?raw", import: "default", eager: true });
+const sources = import.meta.glob<string>(["./*.{ts,tsx}", "!./*.test.*", "!./{i18n,errors,help,tour,keys,math}.{ts,tsx}"], { query: "?raw", import: "default", eager: true });
 
 test("kein String-Literal oder JSX-Text mit Umlaut außerhalb von i18n.ts", () => {
   expect(Object.keys(sources).length).toBeGreaterThan(10);
