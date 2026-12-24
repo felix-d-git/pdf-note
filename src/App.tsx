@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowLeftRight, CircleHelp, Columns2, File, FileWarning, FolderOpen, Grid3x3, History, Keyboard, Monitor, Moon, NotebookPen, Plus, Settings as Gear, Star, Sun, TextAlignJustify, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { dropDoc } from "./docstore";
 import { DocView, PageState, toSnap, type DocApi, type Snap } from "./DocView";
 import { CmdPalette, Help } from "./help";
@@ -13,6 +14,7 @@ import { comboOf, KEYS, keyMap } from "./keys";
 import { openError } from "./openError";
 import { firstFile, fromSession, loadSession, storeSession, toSession, type DocStart, type Session } from "./session";
 import { addRecent, applyTheme, captureBinding, describe, loadRecent, loadSettings, storeRecent, toggleFav, type Recent, LIMITS, storeSettings, type Settings } from "./settings";
+import { Offer, RecoveryDialog, useBackup } from "./recovery";
 import { setLimits } from "./render";
 import {
   activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
@@ -68,6 +70,10 @@ export default function App() {
   const closed = useRef(new Set<number>());
   /** Schließen-Rückfrage läuft (sie wartet auf Operationen → kein zweites Schließen daneben) */
   const leaving = useRef(false);
+  /** Zwischensicherungen eines abgestürzten Laufs (#67), eine nach der anderen */
+  const [offers, setOffers] = useState<Offer[]>([]);
+  /** Beenden beschlossen: nichts mehr sichern */
+  const quitting = useRef(false);
   /** je Ansicht: `${id}`, zweite Ansicht derselben PDF `${id}b` */
   const [apis] = useState(() => new Map<string, DocApi>());
   const split = useRef<HTMLDivElement>(null);
@@ -276,12 +282,44 @@ export default function App() {
     try {
       p = await saveDialog({ defaultPath: "Notizen.pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
       if (!p) return;
+      // eine offene Datei nie mit einer leeren (Vorlage) überschreiben
+      const path = p;
+      await restored;
+      if ([...live.current.tabs.map((t) => t.path), ...opening.current].some((o) => samePath(o, path))) return setError(T.newOverOpen(fileName(path)));
       await invoke("new_pdf", { path: p });
       if (template) await applyTemplate(p, template);
     } catch (e) {
       return setError(`Anlegen fehlgeschlagen: ${String(e)}`);
     }
     await openPath(p);
+  }
+
+  useBackup(() => (leaving.current || quitting.current ? [] : live.current.tabs.map((t) => t.id)));
+
+  /** Sicherung als ungespeicherte Änderung zum Originalpfad öffnen. */
+  async function recover(o: Offer) {
+    setOffers((l) => l.slice(1));
+    const hit = live.current.tabs.find((t) => o.path !== null && samePath(t.path, o.path));
+    // ungespeicherte Arbeit im offenen Tab nie ersetzen; die Sicherung bleibt für später
+    if (hit?.dirty) return setError(T.recoveryBusy(fileName(hit.path)));
+    const id = nextId.current++;
+    try {
+      const r = z.object({ path: z.string(), state: PageState }).parse(await invoke("recovery_open", { id, key: o.key }));
+      if (hit) {
+        closed.current.add(hit.id);
+        dropDoc(hit.id);
+        void invoke("close_pdf", { id: hit.id });
+      }
+      setInits((m) => new Map(m).set(id, { ...toSnap(r.state), restored: true }));
+      setState((s) => openTab(hit ? closeTab(s, hit.id) : s, id, r.path));
+    } catch (e) {
+      setError(T.recoveryFailed(String(e)));
+    }
+  }
+
+  function discard(o: Offer) {
+    setOffers((l) => l.slice(1));
+    void invoke("recovery_discard", { key: o.key }).catch((e: unknown) => setError(String(e)));
   }
 
   const updateSettings = (s: Settings) => {
@@ -319,6 +357,10 @@ export default function App() {
       .then((p) => (p ? live.current.openPath(p) : undefined))
       .catch(() => {});
     const later = started;
+    void later
+      .then(() => invoke("recovery_list"))
+      .then((l) => setOffers(z.array(Offer).parse(l ?? [])))
+      .catch((e: unknown) => setError(T.recoveryFailed(String(e))));
     const un = [
       // zweiter Start (Explorer-Doppelklick) bei laufender App → Pfad kommt von dort
       listen<string>("open-path", (e) => void later.then(() => live.current.openPath(e.payload))),
@@ -338,6 +380,9 @@ export default function App() {
             if (!(await live.current.confirmLeave(t))) return e.preventDefault();
           }
           await live.current.saveSession();
+          // alles gespeichert oder verworfen → keine Sicherung zurücklassen
+          quitting.current = true;
+          await invoke("recovery_drop_open").catch(() => {});
         } finally {
           leaving.current = false;
         }
@@ -672,6 +717,10 @@ export default function App() {
         setTour(true);
       }} />}
       {tour && <Tour onEnd={() => setTour(false)} />}
+      {offers[0] && !pwAsk && (
+        <RecoveryDialog key={offers[0].key} offer={offers[0]} onRestore={() => offers[0] && void recover(offers[0])}
+          onDiscard={() => offers[0] && discard(offers[0])} onLater={() => setOffers((l) => l.slice(1))} />
+      )}
       {pwAsk && <PasswordPrompt {...pwAsk} />}
     </div>
   );

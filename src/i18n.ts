@@ -83,6 +83,16 @@ const de = {
   ocrCancel: "Texterkennung abbrechen", ocrCancelled: "Texterkennung abgebrochen",
   insertEncrypted: (f: string) => `„${f}" ist passwortgeschützt und kann nicht eingefügt werden.`,
   saveDenied: (f: string) => `„${f}" ist schreibgeschützt oder der Zugriff wurde verweigert. Die Änderungen sind noch nicht gespeichert – bitte an anderem Ort speichern.`,
+  newOverOpen: (f: string) => `„${f}“ ist gerade geöffnet und wird nicht überschrieben. Bitte einen anderen Namen wählen oder den Tab zuerst schließen.`,
+  // Zwischensicherung (#67)
+  recoveryTitle: "Ungespeicherte Änderungen gefunden", restore: "Wiederherstellen", later: "Später",
+  recoveryFrom: (t: string) => `Zwischensicherung vom ${t}.`,
+  recoveryChanged: "Die Originaldatei wurde seitdem geändert. Die Wiederherstellung kann nur unter neuem Namen gespeichert werden.",
+  recoveryMissing: "Die Originaldatei ist nicht mehr da. Die Wiederherstellung kann nur unter neuem Namen gespeichert werden.",
+  recoveryBroken: "Eine Zwischensicherung ist beschädigt und kann nicht zugeordnet werden.",
+  recoveryBusy: (f: string) => `„${f}“ hat im offenen Tab ungespeicherte Änderungen. Die Sicherung bleibt für später erhalten.`,
+  recoveryFailed: (why: string) => `Wiederherstellen fehlgeschlagen: ${why}`,
+  saveAsOnly: "Original geändert oder nicht mehr da: bitte unter neuem Namen speichern.",
 };
 export type Strings = typeof de;
 
@@ -170,6 +180,15 @@ const en: Strings = {
   ocrCancel: "Cancel text recognition", ocrCancelled: "Text recognition cancelled",
   insertEncrypted: (f: string) => `"${f}" is password protected and cannot be inserted.`,
   saveDenied: (f: string) => `"${f}" is read-only or access was denied. Your changes are not saved yet – please save to another location.`,
+  newOverOpen: (f: string) => `"${f}" is open and will not be overwritten. Choose another name or close its tab first.`,
+  recoveryTitle: "Unsaved changes found", restore: "Restore", later: "Later",
+  recoveryFrom: (t: string) => `Backup from ${t}.`,
+  recoveryChanged: "The original file has changed since. The restored version can only be saved under a new name.",
+  recoveryMissing: "The original file is gone. The restored version can only be saved under a new name.",
+  recoveryBroken: "A backup is damaged and cannot be matched to a file.",
+  recoveryBusy: (f: string) => `"${f}" has unsaved changes in its open tab. The backup is kept for later.`,
+  recoveryFailed: (why: string) => `Restore failed: ${why}`,
+  saveAsOnly: "Original changed or gone: please save under a new name.",
 };
 
 export const STRINGS = { de, en };

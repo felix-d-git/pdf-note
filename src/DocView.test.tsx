@@ -225,3 +225,17 @@ test("#105: Unterschrift/Bild am Rand wird in die Seite geschoben", () => {
   const it = imageItem(0, "x", 100, 40, 590, 5, 150);
   expect(inPage(it, [595, 842]).points.map(([x, y]) => [x, y])).toEqual([[495, 0], [595, 40]]);
 });
+
+test("#67 wiederhergestellter Stand ist ungespeichert; Speichern bei geändertem Original führt zu „Speichern unter“", async () => {
+  root = createRoot(host);
+  const init: Snap = { items: [stroke(1)], rev: 0, sizes: [[600, 800]], restored: true };
+  act(() => root.render(<DocView id={1} view="1" path="a.pdf" init={init} visible active marked={false} settings={DEFAULT_SETTINGS} style={{}}
+    apis={apis} sideOpen={false} onSide={() => {}} onDirty={() => {}} onFocus={() => {}} />));
+  const p = apis.get("1")?.save().catch(() => "abgebrochen");
+  await tick();
+  const c = sent("save_pdf").at(-1);
+  act(() => c?.fail("NUR_SPEICHERN_UNTER"));
+  expect(await p).toBe("abgebrochen");
+  await tick();
+  expect(host.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe(T.saveAs);
+});
