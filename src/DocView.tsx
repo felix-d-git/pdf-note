@@ -471,7 +471,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       } catch (e) {
         if (String(e) === "OCR_ABGEBROCHEN") return cancelled();
         if (op.op === "insertFile" && String(e) === "PASSWORT_NOETIG") return fail(T.insertEncrypted(fileName(String(op.path))));
-        return fail(T.pageOpFailed(errText(e)));
+        return fail(op.op === "newField" ? errText(e) : T.pageOpFailed(errText(e)));
       }
     });
   }
@@ -1383,7 +1383,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         </Menu>
         {tool === "form" || (settings.auto && penTool === "form") ? (
           <>
-            <IconBtn icon={PencilRuler} label={T.editFields} text className={btn + on(formEdit)} aria-pressed={formEdit} onClick={() => setFormEdit((x) => !x)} />
+            <IconBtn icon={PencilRuler} label={T.editFields} className={btn + on(formEdit)} aria-pressed={formEdit} onClick={() => setFormEdit((x) => !x)} />
             <Menu icon={ScanSearch} label={T.detect}>
               <MenuItem icon={ScanSearch} label={T.detectPage} onClick={() => detectFields(false)} />
               <MenuItem icon={ScanSearch} label={T.detectAll} onClick={() => detectFields(true)} />
@@ -1397,8 +1397,11 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
           </>
         ) : null}
         {ocr && (
-          <span role="status" className="flex items-center gap-1 text-sm text-accent">
-            <LoaderCircle size={14} aria-hidden className="animate-spin" />{T.ocrRunning}{ocrAt && ` ${T.ocrPage(ocrAt.done, ocrAt.total)}`}
+          <span role="status" title={ocrAt ? `${T.ocrRunning} ${T.ocrPage(ocrAt.done, ocrAt.total)}` : T.ocrRunning} className="flex items-center gap-1 whitespace-nowrap text-sm text-accent">
+            <LoaderCircle size={14} aria-hidden className="animate-spin" />
+            {/* kurz sichtbar (eine Zeile bei 1280 px), voller Text für Tooltip und Screenreader */}
+            <span className="sr-only">{T.ocrRunning}{ocrAt && ` ${T.ocrPage(ocrAt.done, ocrAt.total)}`}</span>
+            {ocrAt && <span aria-hidden>{ocrAt.done}/{ocrAt.total}</span>}
             <IconBtn icon={X} label={T.ocrCancel} disabled={ocr === "cancel"} onClick={() => {
               ocrStop.current = true;
               setOcr("cancel");

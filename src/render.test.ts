@@ -119,6 +119,7 @@ describe("render Speicher", () => {
     setView("a", null);
     await settle();
     expect(_test.entries.size).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000); // Freigabe erst nach dem Bildtausch
     expect(gone).toHaveLength(n);
     vi.useRealTimers();
   });

@@ -170,15 +170,14 @@ export function Menu({ icon: I, label, keys, text, panel = "min-w-44 p-1", child
   );
 }
 
-export const MenuItem = (p: Omit<Props, "text">) => <IconBtn data-close text className={BTN + " w-full px-2"} {...p} />;
+export const MenuItem = (p: Omit<Props, "text">) => <IconBtn data-close text className={BTN + " w-full whitespace-nowrap px-2 text-left [&>svg]:shrink-0"} {...p} />;
 
 /** Passwort wie im Backend: 1–127 Byte (MuPDF-Grenze), kein Nullzeichen; `repeat` = zweite Eingabe. */
 export const pwProblem = (pw: string, repeat = pw) =>
   !pw || pw.includes("\0") || new TextEncoder().encode(pw).length > 127 ? T.pwRule : pw !== repeat ? T.pwMismatch : undefined;
 
-/** Modaler Dialog: Enter = `onOk`, Esc = `onCancel`; Tasten erreichen die Fenster-Kürzel nicht (kein Strg+W darunter). */
-export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.cancel }: { title: string; ok: string; onOk: () => void; onCancel: () => void; children: ReactNode; wide?: boolean; cancel?: string }) {
-  const ref = useRef<HTMLFormElement>(null);
+/** Fokus beim Schließen zurück zum Auslöser (nach Esc stünde er sonst auf BODY) */
+export function useReturnFocus(ref: React.RefObject<HTMLElement | null>) {
   // Auslöser vor dem ersten Rendern merken (autoFocus im Inhalt kommt vor den Effekten)
   const [back] = useState(() => document.activeElement);
   useEffect(() => {
@@ -187,7 +186,13 @@ export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.c
       queueMicrotask(() => {
         if (!el?.isConnected && back instanceof HTMLElement && back.isConnected && document.activeElement === document.body) back.focus();
       });
-  }, [back]);
+  }, [ref, back]);
+}
+
+/** Modaler Dialog: Enter = `onOk`, Esc = `onCancel`; Tasten erreichen die Fenster-Kürzel nicht (kein Strg+W darunter). */
+export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.cancel }: { title: string; ok: string; onOk: () => void; onCancel: () => void; children: ReactNode; wide?: boolean; cancel?: string }) {
+  const ref = useRef<HTMLFormElement>(null);
+  useReturnFocus(ref);
   // Fokus in den Dialog, sonst wirken Esc/Enter nicht und Tasten landen bei den Fenster-Kürzeln
   useEffect(() => {
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();

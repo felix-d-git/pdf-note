@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { box, curve, DEFAULT_PRESET, makeSpace, PARA0, savedWidth, SHAPE_OPTS, type Item, type Layer, type Preset, type ShapeOpts } from "./ink";
 import { T } from "./i18n";
-import { dragRect, PageView, snapGap, type NewField, type OrigEdit, type ParaMove } from "./PageView";
+import { autoFontSize, dragRect, PageView, snapGap, type NewField, type OrigEdit, type ParaMove } from "./PageView";
 import { DEFAULT_SETTINGS, type Settings, type Tool } from "./settings";
 
 const FELD = { xref: 9, kind: "check", name: "H", rect: [20, 60, 32, 72], value: "Off", on: "Yes", options: [], readonly: false, multiline: false };
@@ -445,8 +445,31 @@ test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), 
   fire(page, "pointermove", 140, 120);
   fire(page, "pointerup", 140, 120, 0);
   const form = host.querySelector("form") as HTMLFormElement;
-  (form.querySelector("[name=kind]") as HTMLSelectElement).value = "check";
-  (form.querySelector("[name=name]") as HTMLInputElement).value = "K";
+  // Optionen-Feld nur beim Auswahltyp
+  const kind = form.querySelector("[name=kind]") as HTMLSelectElement;
+  const pickKind = (v: string) => act(() => {
+    kind.value = v;
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(form.querySelector("[name=options]")).toBeNull();
+  pickKind("combo");
+  expect(form.querySelector("[name=options]")).not.toBeNull();
+  pickKind("check");
+  expect(form.querySelector("[name=options]")).toBeNull();
+  // ungültiger oder vergebener Name: Popover bleibt offen, nichts wird angelegt
+  const name = form.querySelector("[name=name]") as HTMLInputElement;
+  const type = (v: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(name, v);
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  for (const bad of ["Größe.neu", "   ", FELD.name]) {
+    type(bad);
+    expect(name.validationMessage, bad).not.toBe("");
+    act(() => form.requestSubmit());
+  }
+  expect(host.querySelector("form")).toBe(form);
+  expect(newFields).toEqual([]);
+  type("K");
   act(() => form.requestSubmit());
   expect(newFields.map((f) => f.rect.map((v) => Math.round(v * 10) / 10))).toEqual([[100, 100, 140, 120]]);
 });
@@ -967,4 +990,11 @@ test("#104: Ausfüllen: Kästchen ohne Griffe/Löschen, Klick ins Leere tut nich
   fire(page, "pointerup", 360, 340, 0);
   expect(host.querySelector("form")).toBeNull();
   delete answers.form_fields;
+});
+
+test("Auto-Schriftgröße (DA 0) wie MuPDF", () => {
+  expect(autoFontSize(200, 21, 2, false)).toBe(17); // Höhe begrenzt
+  expect(autoFontSize(54, 21, 5, false)).toBe(10); // Breite begrenzt
+  expect(autoFontSize(54, 21, 0, false)).toBe(17); // leeres Feld
+  expect(autoFontSize(200, 80, 5, true)).toBe(12); // mehrzeilig fest
 });

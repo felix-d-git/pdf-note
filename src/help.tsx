@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { version } from "../package.json";
 import { STRINGS, T, keyText } from "./i18n";
 import { combos, KEYS, LAYERS, pressOf, TOOL_LABELS } from "./keys";
-import { BTN, FIELD, IconBtn, on } from "./ui";
+import { BTN, FIELD, IconBtn, on, useReturnFocus } from "./ui";
 
 /** Zeile: Text oder Symbol + Text (Symbol wie in der App) */
 type Line = string | [LucideIcon, string];
@@ -298,6 +298,7 @@ export function Help({ onClose, onTour }: { onClose: () => void; onTour: () => v
   const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   const [licenses, setLicenses] = useState<string>();
+  useReturnFocus(ref);
   useEffect(() => ref.current?.querySelector("input")?.focus(), []);
   // Installationsordner\licenses (ohne \\?\-Präfix); ohne Tauri (Tests) bleibt der allgemeine Hinweis
   useEffect(() => void resourceDir().then((d) => setLicenses(d.replace(/^\\\\\?\\/, "").replace(/[\\/]+$/, "") + "\\licenses"), () => {}), []);

@@ -105,10 +105,13 @@ export const imageOf = (key: string) => entries.get(key)?.url || undefined;
 /** nur für Tests */
 export const _test = { entries, setRender: (f: typeof render) => (render = f), idle: () => !busy };
 
+/** Erst freigeben, wenn React das Bild getauscht hat: sonst lädt ein noch sichtbares <img> eine ungültige Adresse (ERR_FILE_NOT_FOUND) */
+const release = (url?: string) => url && setTimeout(() => URL.revokeObjectURL(url), 1000);
+
 function drop(keys: string[]) {
   for (const k of keys) {
     const e = entries.get(k);
-    if (e?.url) URL.revokeObjectURL(e.url);
+    release(e?.url);
     entries.delete(k);
   }
   if (keys.length) notify();
@@ -159,9 +162,9 @@ function pump() {
     .then(({ url, bytes }) => {
       // grob nur ohne Eintrag geplant; beim Zoom bleibt das alte (gestreckte) Bild bis zum scharfen stehen
       const old = entries.get(job.key);
-      if (old?.url) URL.revokeObjectURL(old.url);
       entries.set(job.key, { url, scale: job.scale, version: job.version, bytes, used: performance.now() });
       notify();
+      release(old?.url);
     })
     .finally(() => {
       busy = false;

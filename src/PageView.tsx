@@ -9,6 +9,7 @@ import {
 import { BetweenHorizontalStart, Check, CircleAlert, CircleHelp, ListTodo, ClipboardPaste, Copy, Crop as CropIcon, ImagePlus, RotateCw, Scissors, SendToBack, BringToFront, Move, SlidersHorizontal, SquareX, Trash, Type, X, type LucideIcon } from "lucide-react";
 import { ColorButton } from "./ColorPicker";
 import { CropBox, HANDLE_CURSOR, HANDLES } from "./Crop";
+import { errText } from "./errors";
 import { T } from "./i18n";
 import { comboOf, KEYS } from "./keys";
 import { IconBtn, useOutside } from "./ui";
@@ -162,6 +163,24 @@ export function dragRect([x0, y0, x1, y1]: Rect4, h: string, dx: number, dy: num
     h.includes("s") ? cl(y1 + dy, y0 + FIELD_MIN, hh) : y1,
   ];
 }
+/** Schriftgröße (pt) eines Textfelds mit DA-Größe 0, wie MuPDF sie beim Speichern wählt (pdf-appearance.c, write_variable_text):
+ *  mehrzeilig 12, sonst so groß wie Breite und Höhe abzüglich 2× Padding (= 2× Rahmenbreite je Seite) zulassen.
+ *  ponytail: Rahmenbreite 1 = MuPDF-Vorgabe ohne /BS; abweichende Rahmen bräuchten `border` aus dem Backend */
+export function autoFontSize(w: number, h: number, width1pt: number, multiline: boolean): number {
+  if (multiline) return 12;
+  const pad = 4;
+  return Math.max(1, Math.min(h - pad, width1pt > 0 ? (w - pad) / width1pt : Infinity));
+}
+
+/** Textbreite bei Schriftgröße 1; eigenes Canvas, weil beim Rendern gemessen wird (keine Refs) */
+let widthCtx: CanvasRenderingContext2D | null | undefined;
+function textWidth1pt(s: string): number {
+  widthCtx ??= document.createElement("canvas").getContext("2d");
+  if (!widthCtx?.measureText) return s.length * 0.5;
+  widthCtx.font = `100px ${FONT}`;
+  return widthCtx.measureText(s).width / 100;
+}
+
 export const NewFieldZ = z.object({
   kind: z.enum(["text", "multiline", "check", "combo"]), name: z.string(),
   rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), options: z.array(z.string()),
@@ -385,6 +404,7 @@ export function PageView(p: PageProps) {
   // Formularfelder: alte Liste bleibt bis zur neuen stehen, sonst verlieren die Eingaben nach jedem Wert den Fokus (Tab)
   const [fields, setFields] = useState<Field[]>([]);
   const [newf, setNewf] = useState<NewField["rect"]>();
+  const [newKind, setNewKind] = useState("text");
   /** Feld mit Fokus/Rechtsklick: zeigt die Mini-Leiste zum Löschen */
   const [selF, setSelF] = useState<number>();
   /** Vorschlag, dessen Eigenschaften offen sind */
@@ -1002,7 +1022,10 @@ export function PageView(p: PageProps) {
         break;
       case "field":
         // neues Feld nur durch Aufziehen, nie durch bloßen Klick
-        if (Math.abs(c.dx) * zoom > 3 && Math.abs(c.dy) * zoom > 3) setNewf([Math.min(c.x, c.x + c.dx), Math.min(c.y, c.y + c.dy), Math.max(c.x, c.x + c.dx), Math.max(c.y, c.y + c.dy)]);
+        if (Math.abs(c.dx) * zoom > 3 && Math.abs(c.dy) * zoom > 3) {
+          setNewKind("text");
+          setNewf([Math.min(c.x, c.x + c.dx), Math.min(c.y, c.y + c.dy), Math.max(c.x, c.x + c.dx), Math.max(c.y, c.y + c.dy)]);
+        }
         break;
       case "fbox":
         if (Math.hypot(c.dx, c.dy) * zoom > 1) p.onPlaceField(c.xref, dragRect(c.r, c.h, c.dx, c.dy, size));
@@ -1393,7 +1416,9 @@ export function PageView(p: PageProps) {
       {/* Felder in PDF-Reihenfolge → Tab springt zum nächsten; Haken/Punkt zeigt das Seitenbild, Eingabe liegt unsichtbar darüber */}
       {flist.map((f) => {
         const [x0, y0, x1, y1] = f.rect;
-        const style = { left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, fontSize: f.size ? f.size * zoom : Math.min(12 * zoom, (y1 - y0) * zoom * 0.7), fontFamily: "Helvetica, Arial, sans-serif" };
+        // Auswahlfelder höchstens 12 pt: die Größe gilt dort auch für die Optionen
+        const autoSize = (v: string) => Math.min(autoFontSize(x1 - x0, y1 - y0, textWidth1pt(v), f.multiline), f.kind === "text" ? Infinity : 12);
+        const style = { left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, fontSize: (f.size || autoSize(f.value)) * zoom, fontFamily: "Helvetica, Arial, sans-serif" };
         const cls = "absolute rounded-xs outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed";
         const key = `${f.xref}:${f.value}`;
         const commit = (v: string) => v !== f.value && p.onField(f.xref, v);
@@ -1434,12 +1459,18 @@ export function PageView(p: PageProps) {
         return (
           <Tag key={key} data-field title={f.name} defaultValue={f.value} disabled={f.readonly} readOnly={p.formEdit} className={`${cls} resize-none bg-white px-0.5 text-black`} style={style}
             onFocus={pick.onFocus} onContextMenu={pick.onContextMenu}
+            onInput={(e: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+              if (!f.size) e.currentTarget.style.fontSize = `${autoSize(e.currentTarget.value) * zoom}px`;
+            }}
             onBlur={(e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
               pick.onBlur();
               commit(e.currentTarget.value);
             }}
             onKeyDown={(e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-              if (e.key === "Escape") e.currentTarget.value = f.value;
+              if (e.key === "Escape") {
+                e.currentTarget.value = f.value;
+                e.currentTarget.style.fontSize = `${style.fontSize}px`;
+              }
               if (e.key === "Escape" || (e.key === "Enter" && (!f.multiline || e.ctrlKey))) e.currentTarget.blur();
             }} />
         );
@@ -1548,13 +1579,19 @@ export function PageView(p: PageProps) {
               if (e.key === "Escape") setNewf(undefined);
             }}
           >
-            <select name="kind" defaultValue="text" className="rounded-xs border border-line bg-transparent">
+            <select name="kind" value={newKind} onChange={(e) => setNewKind(e.currentTarget.value)} className="rounded-xs border border-line bg-transparent">
               <option value="text">{T.fieldKinds.text}</option>
               <option value="check">{T.checkbox}</option>
               <option value="combo">{T.comboList}</option>
             </select>
-            <input name="name" required autoFocus placeholder={T.fieldName} className="rounded-xs border border-line bg-transparent p-1" />
-            <textarea name="options" rows={3} placeholder={T.fieldOptions} className="resize-y rounded-xs border border-line bg-transparent p-1" />
+            {/* ponytail: „vergeben" kennt nur die Felder dieser Seite; andere Seiten meldet das Backend */}
+            <input name="name" required autoFocus placeholder={T.fieldName} title={T.fieldName}
+              onChange={(e) => {
+                const v = e.currentTarget.value.trim();
+                const code = !v || v.includes(".") ? "FELDNAME_UNGUELTIG" : fields.some((f) => f.name === v) ? `FELDNAME_VERGEBEN: ${v}` : "";
+                e.currentTarget.setCustomValidity(code && errText(code));
+              }} className="rounded-xs border border-line bg-transparent p-1" />
+            {newKind === "combo" && <textarea name="options" rows={3} placeholder={T.fieldOptions} className="resize-y rounded-xs border border-line bg-transparent p-1" />}
             <div className="flex gap-2">
               <IconBtn icon={X} label={T.cancel} keys="Esc" text className="ml-auto inline-flex items-center gap-1" onClick={() => setNewf(undefined)} />
               <IconBtn icon={Check} label={T.create} text type="submit" className="inline-flex items-center gap-1 text-accent" />
@@ -1570,6 +1607,8 @@ export function PageView(p: PageProps) {
         const m = gs?.t === "para" ? gs : { dx: 0, dy: 0 };
         const pw = gs?.t === "pwidth" ? gs.w : pedit.w ?? x1 - x0;
         const fs = para.size * zoom;
+        // einzeilig: die (oft breitere) Ersatzschrift darf nicht umbrechen; nur Anzeige, gespeichert wird pedit.w
+        const oneLine = pedit.w === undefined && gs?.t !== "pwidth" && y1 - y0 < para.size * 1.8 && !para.text.includes("\n");
         const field = "rounded-xs border border-line bg-transparent";
         return (
           <form
@@ -1593,7 +1632,7 @@ export function PageView(p: PageProps) {
               onInput={(e) => void (draft.current = e.currentTarget.value)}
               className="block resize-none bg-white outline-1 outline-accent outline-dashed"
               style={{
-                width: pw * zoom + 4, minHeight: (y1 - y0) * zoom + 4, padding: 2, font: `${fs}px ${family(para.font)}`,
+                width: oneLine ? "auto" : pw * zoom + 4, minWidth: pw * zoom + 4, whiteSpace: oneLine ? "pre" : undefined, minHeight: (y1 - y0) * zoom + 4, padding: 2, font: `${fs}px ${family(para.font)}`,
                 lineHeight: `${lineHeight(fs)}px`, color: css(para.color), overflow: "hidden", fieldSizing: "content",
               } as React.CSSProperties}
             />
