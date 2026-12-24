@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import {
   ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, LoaderCircle, Maximize, MoveHorizontal, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
   FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, ListIndentDecrease,
-  Ellipsis, ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
+  CheckCheck, PencilRuler, ScanSearch, Ellipsis, ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
   Rows3, Save, ScanText, Signature, Slash, Square, SquareX, Tags, Trash, Type, Undo2, X, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react";
 import { z } from "zod";
@@ -23,7 +23,7 @@ import { LOCK_EVENT, lockedLayers, setLayerLocked } from "./layers";
 import { OPT_TOOLS, ShapeOptions } from "./ShapeOptions";
 import * as ol from "./outline";
 import type { DocStart } from "./session";
-import { PageView, TAG_ICON, Thumb, type Cmd, type Hit, type NewField, type OrigEdit, type ParaMove, type TextEdit, type TextSel } from "./PageView";
+import { NewFieldZ, PageView, type Proposal, TAG_ICON, Thumb, type Cmd, type Hit, type NewField, type OrigEdit, type ParaMove, type TextEdit, type TextSel } from "./PageView";
 import { afterShape, deviceTools, initTools, loadPalettes, loadSign, nthPen, pickColor, pickTool, SHAPE_TOOLS, storePalettes, storeSign, type Settings, type Sign, type Tool } from "./settings";
 import { SignPad } from "./SignPad";
 import { PenBar } from "./PenBar";
@@ -91,6 +91,17 @@ const MODES: Partial<Record<Tool, [LucideIcon, string, string]>> = {
 };
 const PAGE_KINDS: [string, LucideIcon, string][] = [["blank", File, T.blank], ["lined", Rows3, T.lined], ["grid", Grid3x3, T.squared], ["dots", Grip, T.dots]];
 
+/** Feldnamen entdoppeln, auch gegen vorhandene (`taken`); Punkte lehnt das Backend ab */
+export function uniqueNames(fields: [number, NewField][], taken: string[]): [number, NewField][] {
+  const used = new Set(taken);
+  return fields.map(([page, f]) => {
+    const base = f.name.replaceAll(".", "").trim() || "Feld";
+    let name = base;
+    for (let i = 2; used.has(name); i++) name = `${base} ${i}`;
+    used.add(name);
+    return [page, { ...f, name }];
+  });
+}
 const RARE_TOOLS: Tool[] = ["axes", "solid", "form", "link"];
 /** Objekt ganz in die Seite schieben (Unterschrift/Bild am Rand) */
 export function inPage(it: Item, [w, h]: [number, number]): Item {
@@ -191,6 +202,10 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   useFit(optsPop, optsFor);
   const [selection, setSelection] = useState<{ page: number; ids: number[] }>({ page: -1, ids: [] });
   const [current, setCurrent] = useState(0);
+  /** Formular-Werkzeug: Ausfüllen (Standard) oder Felder bearbeiten */
+  const [formEdit, setFormEdit] = useState(false);
+  /** erkannte Felder; gelten nur für den Seitenstand `v` */
+  const [detected, setDetected] = useState<{ v: number; list: Proposal[] }>();
   const [jump, setJump] = useState("");
   /** Meldung als Toast; weg bei ✕, nach 6 s, bei Undo/Redo und bei der nächsten erfolgreichen Änderung */
   const [error, setError] = useState<string>();
@@ -410,7 +425,17 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       const cancelled = () => (setError(T.ocrCancelled), false);
       if (op.op === "ocr" && ocrStop.current) return cancelled();
       try {
-        const r = PageState.parse(await invoke("page_op", { id, op }));
+        let cmd = invoke.bind(null, "page_op", { id, op });
+        if (op.op === "formCreate") {
+          // Namen gegen alle vorhandenen Felder entdoppeln (hier in der Warteschlange, damit nichts dazwischenkommt)
+          const taken: string[] = [];
+          const d = peek();
+          for (let i = 0; d && i < top(d.hist).sizes.length; i++) {
+            taken.push(...z.array(z.object({ name: z.string() })).parse(await invoke("form_fields", { id, index: i })).map((f) => f.name));
+          }
+          cmd = invoke.bind(null, "form_create", { id, fields: uniqueNames(op.fields as [number, NewField][], taken) });
+        }
+        const r = PageState.parse(await cmd());
         setHist((h) => push(h, {
           items: [...remap(top(h).items, r.inserted), ...r.items.map(fromData)], rev: r.rev, sizes: r.sizes,
         }));
@@ -431,6 +456,44 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
 
   const setField = (page: number, xref: number, value: string) => void pageOp({ op: "field", page, xref, value }, (its) => its);
 
+  const proposals = detected?.v === version ? detected.list : [];
+  /** Vorschläge holen (schreibt nichts), in der Warteschlange, damit sie zum Seitenstand passen */
+  const detectFields = (all: boolean) => {
+    const q = peek()?.q;
+    if (!q) return;
+    const base = mark();
+    const pages = all ? sizes.map((_, i) => i) : [current];
+    chooseTool("form");
+    setDetected(undefined);
+    void run(q, async () => {
+      if (mark().shape !== base.shape) return setError(T.opStale);
+      try {
+        const list: Proposal[] = [];
+        for (const page of pages) {
+          for (const f of z.array(NewFieldZ).parse(await invoke("form_detect", { id, index: page }))) list.push({ id: list.length, page, f });
+        }
+        const d = peek();
+        if (!d) return;
+        if (!list.length) return setError(T.noFields);
+        setError(undefined);
+        setDetected({ v: d.version, list });
+      } catch (e) {
+        setError(`${T.detect}: ${String(e)}`);
+      }
+    });
+  };
+  /** Vorschläge als Felder anlegen (ein Undo-Schritt); sie verschwinden erst, wenn es geklappt hat */
+  const createFields = async (take: Proposal[]) => {
+    const v = version;
+    if (!(await pageOp({ op: "formCreate", fields: take.map(({ page, f }) => [page, f]) }, (its) => its))) return;
+    setDetected((d) => (d?.v === v ? { v: v + 1, list: d.list.filter((x) => !take.some((t) => t.id === x.id)) } : d));
+  };
+  const onProposal = (pid: number, a: "accept" | "reject" | NewField) => {
+    const one = proposals.find((x) => x.id === pid);
+    if (!one) return;
+    if (a === "accept") return void createFields([one]);
+    setDetected({ v: version, list: a === "reject" ? proposals.filter((x) => x.id !== pid) : proposals.map((x) => (x.id === pid ? { ...x, f: a } : x)) });
+  };
   const insertBlank = (template?: string) => {
     const at = Math.min(current + 1, sizes.length);
     const [width, height] = sizes[current] ?? A4;
@@ -1287,12 +1350,29 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
           <MenuItem icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
           <MenuItem icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), "Bild", ["png", "jpg", "jpeg"])} />
           <MenuItem icon={RotateCw} label={T.rotate} keys={KEYS.rotate} onClick={rotate} />
+          <MenuItem icon={ScanSearch} label={T.detectPage} onClick={() => detectFields(false)} />
+          <MenuItem icon={ScanSearch} label={T.detectAll} onClick={() => detectFields(true)} />
           <MenuItem icon={ScanText} label={T.ocr} disabled={!!ocr} onClick={() => {
             ocrStop.current = false;
             setOcr("run");
             void pageOp({ op: "ocr" }, (its) => its).finally(() => setOcr(undefined));
           }} />
         </Menu>
+        {tool === "form" || (settings.auto && penTool === "form") ? (
+          <>
+            <IconBtn icon={PencilRuler} label={T.editFields} text className={btn + on(formEdit)} aria-pressed={formEdit} onClick={() => setFormEdit((x) => !x)} />
+            <Menu icon={ScanSearch} label={T.detect}>
+              <MenuItem icon={ScanSearch} label={T.detectPage} onClick={() => detectFields(false)} />
+              <MenuItem icon={ScanSearch} label={T.detectAll} onClick={() => detectFields(true)} />
+            </Menu>
+            {proposals.length > 0 && (
+              <span role="status" className="flex items-center gap-1 text-sm text-accent">
+                <IconBtn icon={CheckCheck} label={T.acceptAll(proposals.length)} text onClick={() => void createFields(proposals)} />
+                <IconBtn icon={X} label={T.discardAll} onClick={() => setDetected(undefined)} />
+              </span>
+            )}
+          </>
+        ) : null}
         {ocr && (
           <span role="status" className="flex items-center gap-1 text-sm text-accent">
             <LoaderCircle size={14} aria-hidden className="animate-spin" />{T.ocrRunning}
@@ -1596,6 +1676,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                 size={s}
                 zoom={zoom}
                 version={version}
+                formEdit={formEdit}
+                proposals={proposals.filter((x) => x.page === i)}
+                onProposal={onProposal}
                 items={items.filter((x) => x.page === i)}
                 selected={selection.page === i ? selIds : []}
                 tool={tool}

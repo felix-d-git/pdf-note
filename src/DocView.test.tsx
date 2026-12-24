@@ -225,3 +225,41 @@ test("#105: Unterschrift/Bild am Rand wird in die Seite geschoben", () => {
   const it = imageItem(0, "x", 100, 40, 590, 5, 150);
   expect(inPage(it, [595, 842]).points.map(([x, y]) => [x, y])).toEqual([[495, 0], [595, 40]]);
 });
+
+const vorschlag = (name: string) => ({ kind: "text", name, rect: [10, 10, 80, 30], options: [] });
+const detect = async () => {
+  press(T.detectPage);
+  await tick();
+  await answer("form_detect", [vorschlag("Ort"), vorschlag("Ort"), vorschlag("a.b")]);
+};
+
+test("#60 Alle übernehmen: ein form_create, Namen auch gegen vorhandene Felder entdoppelt", async () => {
+  mount();
+  await detect();
+  expect(page.p.proposals).toHaveLength(3);
+  press(T.acceptAll(3));
+  await tick();
+  await answer("form_fields", [{ name: "Ort" }]);
+  expect(sent("form_create")).toHaveLength(1);
+  expect((sent("form_create")[0]?.args.fields as [number, { name: string }][]).map(([p, f]) => [p, f.name])).toEqual([[0, "Ort 2"], [0, "Ort 3"], [0, "ab"]]);
+  await answer("form_create", state(1));
+  expect(page.p.proposals).toHaveLength(0);
+});
+
+test("#60 Einzeln übernehmen behält den Rest; anderer Seitenstand verwirft die Vorschläge; leer meldet sich", async () => {
+  mount();
+  await detect();
+  act(() => page.p.onProposal?.(0, "accept"));
+  await tick();
+  await answer("form_fields", []);
+  await answer("form_create", state(1));
+  expect(page.p.proposals?.map((x) => x.id)).toEqual([1, 2]);
+  act(() => page.p.onSpace(10, 20));
+  await tick();
+  await answer("page_op", state(2));
+  expect(page.p.proposals).toHaveLength(0);
+  press(T.detectPage);
+  await tick();
+  await answer("form_detect", []);
+  expect(host.textContent).toContain(T.noFields);
+});

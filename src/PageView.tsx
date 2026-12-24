@@ -126,10 +126,11 @@ const Field = z.object({
   xref: z.number(), kind: z.enum(["text", "check", "radio", "combo", "list", "sig"]), name: z.string(),
   rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), value: z.string(), on: z.string(),
   options: z.array(z.tuple([z.string(), z.string()])), readonly: z.boolean(), multiline: z.boolean(),
+  /** Schriftgröße in pt, 0 = automatisch */
+  size: z.number().default(0),
 });
 type Field = z.infer<typeof Field>;
 type Rect4 = [number, number, number, number];
-const MM = 72 / 25.4;
 /** „Platz einfügen“: liegt `y` in einer Textzeile, an deren nähere Ober-/Unterkante rücken (höchstens 20 pt) */
 export function snapGap(lines: CharLine[], y: number): number {
   const spans = lines.filter((l) => l.boxes.length).map((l) => [Math.min(...l.boxes.map((b) => b[1])), Math.max(...l.boxes.map((b) => b[3]))] as const);
@@ -161,7 +162,13 @@ export function dragRect([x0, y0, x1, y1]: Rect4, h: string, dx: number, dy: num
     h.includes("s") ? cl(y1 + dy, y0 + FIELD_MIN, hh) : y1,
   ];
 }
-export interface NewField { kind: "text" | "check" | "combo"; name: string; rect: [number, number, number, number]; options: string[] }
+export const NewFieldZ = z.object({
+  kind: z.enum(["text", "multiline", "check", "combo"]), name: z.string(),
+  rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), options: z.array(z.string()),
+});
+export type NewField = z.infer<typeof NewFieldZ>;
+/** Vorschlag aus der Felderkennung, noch nicht in der PDF */
+export interface Proposal { id: number; page: number; f: NewField }
 /** Änderung an Absatz `para`; `size`/`font` nur, wenn gewählt (erzwingt Ersatzschrift). */
 export interface TextEdit {
   para: number; text: string; dx?: number; dy?: number; size?: number; font?: "sans" | "serif" | "mono";
@@ -229,6 +236,11 @@ export interface PageProps {
   /** Absatz-Editor wurde durch Seitenänderung geschlossen: getippter Text (Index gilt nicht mehr) */
   onLost?: (text: string) => void;
   onNewField: (f: NewField) => void;
+  /** Formular-Werkzeug: `true` = Felder bearbeiten (Griffe, neu aufziehen), sonst nur ausfüllen */
+  formEdit?: boolean;
+  proposals?: Proposal[];
+  /** Vorschlag ändern, übernehmen oder ablehnen */
+  onProposal?: (id: number, a: "accept" | "reject" | NewField) => void;
   hits: Hit[];
   /** Link-Werkzeug wartet auf das Ziel */
   linking: boolean;
@@ -375,8 +387,8 @@ export function PageView(p: PageProps) {
   const [newf, setNewf] = useState<NewField["rect"]>();
   /** Feld mit Fokus/Rechtsklick: zeigt die Mini-Leiste zum Löschen */
   const [selF, setSelF] = useState<number>();
-  /** Feld per Klick statt Ziehen angelegt → Größe folgt der Feldart */
-  const newClick = useRef(false);
+  /** Vorschlag, dessen Eigenschaften offen sind */
+  const [selP, setSelP] = useState<number>();
   const formOn = tool === "form" && visible;
   // für sichtbare Seiten immer laden: Felder werden in jedem Werkzeug hinterlegt
   useEffect(() => {
@@ -657,6 +669,8 @@ export function PageView(p: PageProps) {
     const px = pt(e)[0];
     const t = t0 && t0 !== "redact" && px < SPACE_EDGE_PX / zoom ? "space" : t0;
     if (!t || g.current) return;
+    // Ausfüllen: ein Klick ins Leere tut nichts
+    if (t === "form" && !p.formEdit) return;
     // Stift zeichnet, markiert, radiert und wählt nur auf Ebene 3 – unabhängig von der gewählten Ebene
     const pen3 = e.pointerType === "pen" && (t === "pen" || t === "marker" || t === "eraser" || t === "lasso");
     const lt = pen3 ? 3 : targetLayer(t, p.layer);
@@ -987,11 +1001,8 @@ export function PageView(p: PageProps) {
         if (pedit) setPedit({ ...pedit, dx: pedit.dx + c.dx, dy: pedit.dy + c.dy });
         break;
       case "field":
-        newClick.current = !(Math.abs(c.dx) * zoom > 3 && Math.abs(c.dy) * zoom > 3);
-        // Klick: Textfeld-Größe (60 × 8 mm), in der Seite gehalten
-        setNewf(newClick.current
-          ? dragRect([c.x, c.y, c.x + 60 * MM, c.y + 8 * MM], "move", 0, 0, size)
-          : [Math.min(c.x, c.x + c.dx), Math.min(c.y, c.y + c.dy), Math.max(c.x, c.x + c.dx), Math.max(c.y, c.y + c.dy)]);
+        // neues Feld nur durch Aufziehen, nie durch bloßen Klick
+        if (Math.abs(c.dx) * zoom > 3 && Math.abs(c.dy) * zoom > 3) setNewf([Math.min(c.x, c.x + c.dx), Math.min(c.y, c.y + c.dy), Math.max(c.x, c.x + c.dx), Math.max(c.y, c.y + c.dy)]);
         break;
       case "fbox":
         if (Math.hypot(c.dx, c.dy) * zoom > 1) p.onPlaceField(c.xref, dragRect(c.r, c.h, c.dx, c.dy, size));
@@ -1090,9 +1101,7 @@ export function PageView(p: PageProps) {
     const d = new FormData(f);
     const kind = String(d.get("kind"));
     const options = String(d.get("options") ?? "").split("\n").map((o) => o.trim()).filter(Boolean);
-    // Checkbox per Klick: 5 × 5 mm statt Textfeld-Größe
-    const rect = newf && newClick.current && kind === "check" ? dragRect([newf[0], newf[1], newf[0] + 5 * MM, newf[1] + 5 * MM], "move", 0, 0, size) : newf;
-    if (rect && (kind === "text" || kind === "check" || kind === "combo")) p.onNewField({ kind, name: String(d.get("name") ?? "").trim(), rect, options });
+    if (newf && (kind === "text" || kind === "check" || kind === "combo")) p.onNewField({ kind, name: String(d.get("name") ?? "").trim(), rect: newf, options });
   };
   const fieldBox = gs?.t === "field" || gs?.t === "link" || gs?.t === "redact" ? { left: Math.min(gs.x, gs.x + gs.dx) * zoom, top: Math.min(gs.y, gs.y + gs.dy) * zoom, width: Math.abs(gs.dx) * zoom, height: Math.abs(gs.dy) * zoom } : null;
 
@@ -1384,7 +1393,7 @@ export function PageView(p: PageProps) {
       {/* Felder in PDF-Reihenfolge → Tab springt zum nächsten; Haken/Punkt zeigt das Seitenbild, Eingabe liegt unsichtbar darüber */}
       {flist.map((f) => {
         const [x0, y0, x1, y1] = f.rect;
-        const style = { left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, fontSize: Math.min(12 * zoom, (y1 - y0) * zoom * 0.7) };
+        const style = { left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, fontSize: f.size ? f.size * zoom : Math.min(12 * zoom, (y1 - y0) * zoom * 0.7), fontFamily: "Helvetica, Arial, sans-serif" };
         const cls = "absolute rounded-xs outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed";
         const key = `${f.xref}:${f.value}`;
         const commit = (v: string) => v !== f.value && p.onField(f.xref, v);
@@ -1399,7 +1408,7 @@ export function PageView(p: PageProps) {
           },
         };
         const del = (e: React.KeyboardEvent) => {
-          if (e.key !== "Delete" || f.readonly) return;
+          if (e.key !== "Delete" || f.readonly || !p.formEdit) return;
           e.preventDefault();
           e.stopPropagation();
           p.onDeleteField(f.xref);
@@ -1409,7 +1418,7 @@ export function PageView(p: PageProps) {
             // gesteuert + Key ohne Wert: Radio-Gruppe teilt den Wert, sonst verlöre jeder Knopf der Gruppe den Fokus
             <input key={f.xref} data-field type={f.kind === "check" ? "checkbox" : "radio"} name={`f${doc}-${index}-${f.name}`} title={f.name}
               checked={f.value === f.on} disabled={f.readonly} className={`${cls} cursor-pointer appearance-none bg-accent/10`} style={style} {...pick} onKeyDown={del}
-              onChange={(e) => commit(e.currentTarget.checked ? f.on : "Off")} />
+              onChange={(e) => !p.formEdit && commit(e.currentTarget.checked ? f.on : "Off")} />
           );
         }
         if (f.kind === "combo" || f.kind === "list") {
@@ -1423,7 +1432,7 @@ export function PageView(p: PageProps) {
         }
         const Tag = f.multiline ? "textarea" : "input";
         return (
-          <Tag key={key} data-field title={f.name} defaultValue={f.value} disabled={f.readonly} className={`${cls} resize-none bg-white px-0.5 text-black`} style={style}
+          <Tag key={key} data-field title={f.name} defaultValue={f.value} disabled={f.readonly} readOnly={p.formEdit} className={`${cls} resize-none bg-white px-0.5 text-black`} style={style}
             onFocus={pick.onFocus} onContextMenu={pick.onContextMenu}
             onBlur={(e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
               pick.onBlur();
@@ -1436,7 +1445,7 @@ export function PageView(p: PageProps) {
         );
       })}
       {/* gewähltes Feld: 8 Griffe + Verschiebe-Griff; mousedown abgefangen, sonst verliert das Feld den Fokus (und die Auswahl) */}
-      {flist.filter((f) => f.xref === selF && !f.readonly).map((f) => {
+      {flist.filter((f) => p.formEdit && f.xref === selF && !f.readonly).map((f) => {
         const [x0, y0, x1, y1] = gs?.t === "fbox" && gs.xref === f.xref ? dragRect(gs.r, gs.h, gs.dx, gs.dy, size) : f.rect;
         return (
           <div key={`d${f.xref}`} onMouseDown={(e) => e.preventDefault()}>
@@ -1455,6 +1464,46 @@ export function PageView(p: PageProps) {
               <span data-fgrip="move" title={T.move} aria-label={T.move} className={`${ICON} cursor-move`} style={{ touchAction: "none" }}><Move size={16} aria-hidden /></span>
               <IconBtn data-pedit icon={Trash} label={T.del} keys="Entf" className={ICON} onClick={() => p.onDeleteField(f.xref)} />
             </div>
+          </div>
+        );
+      })}
+      {/* erkannte Felder: gestrichelt, erst nach Übernehmen in der PDF */}
+      {formOn && p.proposals?.map(({ id, f }) => {
+        const [x0, y0, x1, y1] = f.rect;
+        const set = (patch: Partial<NewField>) => p.onProposal?.(id, { ...f, ...patch });
+        return (
+          <div key={`s${id}`} data-pedit onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape") setSelP(undefined);
+          }}>
+            <button type="button" data-proposal aria-label={T.proposal(f.name)} title={f.name} aria-expanded={selP === id}
+              className="absolute rounded-xs border-2 border-dashed border-emerald-600 bg-emerald-600/10 focus:ring-2 focus:ring-accent"
+              style={{ left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom }}
+              onClick={() => setSelP(selP === id ? undefined : id)} />
+            {selP === id && (
+              <div className="absolute z-20 flex w-56 flex-col gap-1 rounded-xs border border-line bg-surface p-2 text-sm text-ink shadow-raised"
+                style={{ left: Math.max(0, Math.min(x0 * zoom, w - 224)), top: y1 * zoom + 4 }}>
+                <input aria-label={T.fieldName} value={f.name} onChange={(e) => set({ name: e.target.value })} className="rounded-xs border border-line bg-transparent p-1" />
+                <select aria-label={T.fieldKind} value={f.kind} onChange={(e) => set({ kind: e.target.value as NewField["kind"] })} className="rounded-xs border border-line bg-transparent">
+                  {(["text", "multiline", "check"] as const).map((k) => <option key={k} value={k}>{T.fieldKinds[k]}</option>)}
+                </select>
+                {/* ponytail: Größe per Zahl; Ziehen/Verschieben geht nach dem Übernehmen mit den Griffen */}
+                {([[T.width, 0, 2], [T.height, 1, 3]] as const).map(([label, o, i]) => (
+                  <label key={i} className="flex items-center justify-between gap-2">{label} (pt)
+                    <input type="number" min={FIELD_MIN} value={Math.round(f.rect[i] - f.rect[o])} className="w-20 rounded-xs border border-line bg-transparent p-1"
+                      onChange={(e) => {
+                        const n = Number(e.target.value), r: Rect4 = [...f.rect];
+                        if (n >= FIELD_MIN) r[i] = Math.min(f.rect[o] + n, size[o]);
+                        set({ rect: r });
+                      }} />
+                  </label>
+                ))}
+                <div className="flex justify-end gap-2">
+                  <IconBtn icon={X} label={T.reject} text className="inline-flex items-center gap-1" onClick={() => p.onProposal?.(id, "reject")} />
+                  <IconBtn icon={Check} label={T.accept} text className="inline-flex items-center gap-1 text-accent" onClick={() => p.onProposal?.(id, "accept")} />
+                </div>
+              </div>
+            )}
           </div>
         );
       })}
@@ -1482,7 +1531,7 @@ export function PageView(p: PageProps) {
         <div className={`pointer-events-none absolute border border-dashed ${gs?.t === "redact" ? "border-black bg-black/50" : "border-accent"}`}
           style={fieldBox} />
       )}
-      {newf && (
+      {newf && formOn && p.formEdit && (
         <>
           <div className="pointer-events-none absolute border border-dashed border-accent"
             style={{ left: newf[0] * zoom, top: newf[1] * zoom, width: (newf[2] - newf[0]) * zoom, height: (newf[3] - newf[1]) * zoom }} />

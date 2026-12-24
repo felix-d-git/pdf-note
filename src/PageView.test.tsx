@@ -56,7 +56,7 @@ const removed: number[][] = [];
 const cuts: Map<number, Item[]>[] = [];
 
 /** `pen` = Werkzeug des Stifts (Automatik), sonst gilt `start` für alle Geräte */
-function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS, version = 0, onLost, onNotice }: { onNotice?: (m: string) => void; version?: number; onLost?: (t: string) => void; start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
+function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS, formEdit, version = 0, onLost, onNotice }: { formEdit?: boolean; onNotice?: (m: string) => void; version?: number; onLost?: (t: string) => void; start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
   const [items, setItems] = useState<Item[]>(init);
   const [layer, setLayer] = useState<Layer>(layer0);
   const [tool, st] = useState(start);
@@ -71,7 +71,7 @@ function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEF
       onCut={(parts) => (cuts.push(parts), setItems((xs) => xs.flatMap((x) => parts.get(x.id) ?? [x])))}
       onReplace={(next) => (replaces++, setItems((xs) => xs.map((x) => next.find((n) => n.id === x.id) ?? x)))} onSelect={(_, ids) => setSel(ids)}
       onCrop={(id, f) => void crops.push([id, f])}
-      onOrig={(edits, _n, paras) => void origs.push([edits, paras])} onText={() => {}} onField={() => {}} onNewField={(nf) => void newFields.push(nf)} hits={[]} linking={false}
+      onOrig={(edits, _n, paras) => void origs.push([edits, paras])} onText={() => {}} onField={() => {}} formEdit={formEdit} onNewField={(nf) => void newFields.push(nf)} hits={[]} linking={false}
       onLinkFrom={() => {}} onLinkTo={() => {}} onJump={() => {}} onOpenUrl={(u) => void opened.push(u)} onUnlink={() => {}} onDeleteField={(x) => void deleted.push(x)} onPlaceField={(x, r) => void placed.push([x, r])}
       onCmd={() => {}} onRedact={(r) => void redacts.push(r)} onSign={(k, x, y) => void signs.push([k, x, y])} onSpace={(y, dy) => {
         spaces.push([y, dy]);
@@ -110,7 +110,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const mount = (tool: Tool, layer?: Layer, init?: Item[], more: { pen?: Tool; sel?: number[]; preset?: Preset; settings?: Settings; opts?: ShapeOpts } = {}) => {
+const mount = (tool: Tool, layer?: Layer, init?: Item[], more: { pen?: Tool; sel?: number[]; preset?: Preset; settings?: Settings; opts?: ShapeOpts; formEdit?: boolean } = {}) => {
   root = createRoot(host);
   act(() => root.render(<Page start={tool} layer={layer} init={init} {...more} />));
   return host.querySelector("[data-page]") as HTMLDivElement;
@@ -397,7 +397,7 @@ test("gesperrte Ebene: Auswahl und Radierer greifen nicht, Marker darüber (Eben
 });
 
 test("selbst angelegte Checkbox lässt sich löschen: Entf auf dem Feld und Mini-Leiste", async () => {
-  mount("form");
+  mount("form", undefined, undefined, { formEdit: true });
   await act(async () => {});
   const box = host.querySelector<HTMLInputElement>("input[data-field]");
   expect(box).not.toBeNull();
@@ -419,10 +419,10 @@ test("selbst angelegte Checkbox lässt sich löschen: Entf auf dem Feld und Mini
   expect(host.querySelector("[role=menu]")).toBeNull();
 });
 
-test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), Klick legt Feld in Standardgröße an", async () => {
+test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), neues Feld nur durch Aufziehen", async () => {
   expect(dragRect([20, 60, 32, 72], "w", 30, 0, [600, 800])).toEqual([26, 60, 32, 72]);
   expect(dragRect([20, 60, 32, 72], "move", -50, 1000, [600, 800])).toEqual([0, 788, 12, 800]);
-  const page = mount("form");
+  const page = mount("form", undefined, undefined, { formEdit: true });
   await act(async () => {});
   const box = host.querySelector<HTMLInputElement>("input[data-field]");
   act(() => box?.focus());
@@ -437,14 +437,18 @@ test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), 
   expect(placed).toEqual([[9, [20, 60, 52, 82]], [9, [30, 70, 42, 82]]]);
   act(() => box?.blur());
   expect(host.querySelector("[data-fgrip]")).toBeNull();
-  // Klick ohne Ziehen → Checkbox 5 × 5 mm
+  // Klick ohne Ziehen legt nichts an
   fire(page, "pointerdown", 100, 100);
   fire(page, "pointerup", 100, 100, 0);
+  expect(host.querySelector("form")).toBeNull();
+  fire(page, "pointerdown", 100, 100);
+  fire(page, "pointermove", 140, 120);
+  fire(page, "pointerup", 140, 120, 0);
   const form = host.querySelector("form") as HTMLFormElement;
   (form.querySelector("[name=kind]") as HTMLSelectElement).value = "check";
   (form.querySelector("[name=name]") as HTMLInputElement).value = "K";
   act(() => form.requestSubmit());
-  expect(newFields.map((f) => f.rect.map((v) => Math.round(v * 10) / 10))).toEqual([[100, 100, 114.2, 114.2]]);
+  expect(newFields.map((f) => f.rect.map((v) => Math.round(v * 10) / 10))).toEqual([[100, 100, 140, 120]]);
 });
 
 test("Links: einfacher Klick öffnet nichts, Strg+Klick meldet die Adresse (Annotation und Textfeld)", async () => {
@@ -945,4 +949,22 @@ test("#105: Platz einfügen rastet aus einer Textzeile an ihre nähere Kante", (
   expect(snapGap(lines, 104)).toBe(100);
   expect(snapGap(lines, 118)).toBe(123);
   expect(snapGap(lines, 130)).toBe(130);
+});
+
+test("#104: Ausfüllen: Kästchen ohne Griffe/Löschen, Klick ins Leere tut nichts, Schriftgröße vom Feld", async () => {
+  deleted.length = 0;
+  answers.form_fields = [FELD, { ...FELD, xref: 11, kind: "text", name: "Ort", rect: [100, 100, 220, 140], size: 9 }];
+  const page = mount("form");
+  await act(async () => {});
+  const box = host.querySelector<HTMLInputElement>("input[type=checkbox]");
+  act(() => box?.focus());
+  act(() => void box?.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+  expect(host.querySelector("[data-fgrip], button[data-pedit]")).toBeNull();
+  expect(deleted).toEqual([]);
+  expect(host.querySelector<HTMLInputElement>("input[title=Ort]")?.style.fontSize).toBe("9px");
+  fire(page, "pointerdown", 300, 300);
+  fire(page, "pointermove", 360, 340);
+  fire(page, "pointerup", 360, 340, 0);
+  expect(host.querySelector("form")).toBeNull();
+  delete answers.form_fields;
 });
