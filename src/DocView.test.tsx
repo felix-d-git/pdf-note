@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Datenverlust-Regressionen (#64, #84, #87, #89): Speichern, Undo und Auswahl bei laufender Operation bzw. Sperre.
+import { open } from "@tauri-apps/plugin-dialog";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -10,11 +11,12 @@ import type { Item } from "./ink";
 import type { PageView } from "./PageView";
 import { DEFAULT_SETTINGS } from "./settings";
 
-type Call = { cmd: string; args: Record<string, unknown>; done: (v: unknown) => void };
+type Call = { cmd: string; args: Record<string, unknown>; done: (v: unknown) => void; fail: (e: unknown) => void };
 const calls = vi.hoisted(() => [] as Call[]);
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args: Record<string, unknown>) => new Promise((done) => calls.push({ cmd, args, done })),
+  invoke: (cmd: string, args: Record<string, unknown>) => new Promise((done, fail) => calls.push({ cmd, args, done, fail })),
 }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn(), message: vi.fn() }));
 const page = vi.hoisted(() => ({} as { p: ComponentProps<typeof PageView> }));
 vi.mock("./PageView", async (orig) => ({
   ...(await orig<typeof import("./PageView")>()),
@@ -169,4 +171,52 @@ test("#77 geschütztes Original: Verschlüsseln vorbelegt, Passwort leer, Abscha
   expect(host.textContent).not.toContain(T.plainCopy);
   act(() => lock().click());
   expect(host.textContent).toContain(T.plainCopy);
+});
+
+const fail = async (cmd: string, e: string) => {
+  const c = sent(cmd).at(-1);
+  act(() => c?.fail(e));
+  await tick();
+};
+
+test("Warnung UNDO_GEKUERZT erscheint als verständlicher Hinweis", async () => {
+  mount();
+  act(() => page.p.onSpace(10, 20));
+  await tick();
+  await answer("page_op", { ...state(1), warning: "UNDO_GEKUERZT" });
+  expect(host.textContent).toContain(T.undoCut);
+  expect(host.textContent).not.toContain("UNDO_GEKUERZT");
+});
+
+test("#80 laufende OCR ist abbrechbar; Abbruch ist kein Fehler", async () => {
+  mount();
+  press(T.ocr);
+  await tick();
+  press(T.ocrCancel);
+  expect(sent("cancel_ocr")[0]?.args).toEqual({ id: 1 });
+  expect(host.querySelector<HTMLButtonElement>(`button[aria-label="${T.ocrCancel}"]`)?.disabled).toBe(true);
+  await fail("page_op", "OCR_ABGEBROCHEN");
+  expect(host.textContent).toContain(T.ocrCancelled);
+  expect(host.textContent).not.toContain("fehlgeschlagen");
+});
+
+test("passwortgeschützte Datei beim Einfügen: Meldung mit Dateiname", async () => {
+  vi.mocked(open).mockResolvedValue("C:\\x\\geheim.pdf");
+  mount();
+  press(T.appendPdf);
+  await tick();
+  await fail("page_op", "PASSWORT_NOETIG");
+  expect(host.textContent).toContain(T.insertEncrypted("geheim.pdf"));
+});
+
+test("#93 Speichern mit Schreibschutz: Meldung und Speichern unter, Änderungen bleiben", async () => {
+  mount();
+  act(() => page.p.onAdd(stroke(5)));
+  const p = apis.get("1")?.save().catch(() => "abgebrochen");
+  await tick();
+  await fail("save_pdf", "Zugriff verweigert (os error 5)");
+  expect(await p).toBe("abgebrochen");
+  expect(host.textContent).toContain(T.saveDenied("a.pdf"));
+  expect(host.querySelector(`[role="dialog"][aria-label="${T.saveAs}"]`)).not.toBeNull();
+  expect(await apis.get("1")?.leave()).toBe(true);
 });

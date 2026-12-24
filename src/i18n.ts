@@ -44,7 +44,7 @@ const de = {
   redactAsk: "Markierten Bereich schwärzen? Text, Bilder und Grafik darunter werden aus der PDF entfernt (eigene Objekte im Bereich werden gelöscht). Rückgängig geht nur bis zum Speichern – danach ist der Inhalt endgültig weg.",
   redactOk: "Schwärzen",
   signEdit: "Unterschrift/Initialen zeichnen …", signClear: "Leeren", signHint: "Mit Stift oder Maus ins Feld zeichnen. Leer speichern löscht die gespeicherte.",
-  burnIn: "Einbrennen (Objekte fest in die Seite, Ebenen entfallen)", password: "Passwort", passwordRepeat: "Passwort wiederholen",
+  burnIn: "Einbrennen (Objekte und Formularfelder fest in die Seite, Ebenen entfallen)", password: "Passwort", passwordRepeat: "Passwort wiederholen",
   encrypt: "Mit Passwort verschlüsseln (AES-256)", plainCopy: "Achtung: Das Original ist passwortgeschützt, diese Kopie ist ohne Passwort lesbar.", chooseTarget: "Ziel wählen …",
   pwRule: "Passwort: 1–127 Byte", pwMismatch: "Passwörter stimmen nicht überein", pwWrong: "Falsches Passwort – erneut eingeben",
   pwFor: (f: string) => `„${f}" ist mit einem Passwort geschützt`, unlock: "Öffnen",
@@ -70,6 +70,11 @@ const de = {
   openNotFound: (f: string) => `„${f}" wurde nicht gefunden.`,
   openDenied: (f: string) => `Zugriff auf „${f}" verweigert.`,
   openFailed: (f: string, why: string) => `„${f}" konnte nicht geöffnet werden: ${why}`,
+  // Rückmeldungen aus dem Backend
+  undoCut: "Speichergrenze erreicht: Ältere Schritte lassen sich nicht mehr rückgängig machen.",
+  ocrCancel: "Texterkennung abbrechen", ocrCancelled: "Texterkennung abgebrochen",
+  insertEncrypted: (f: string) => `„${f}" ist passwortgeschützt und kann nicht eingefügt werden.`,
+  saveDenied: (f: string) => `„${f}" ist schreibgeschützt oder der Zugriff wurde verweigert. Die Änderungen sind noch nicht gespeichert – bitte an anderem Ort speichern.`,
 };
 export type Strings = typeof de;
 
@@ -118,7 +123,7 @@ const en: Strings = {
   redactAsk: "Redact the marked area? Text, images and graphics underneath are removed from the PDF (your own objects in the area are deleted). Undo works only until you save – afterwards the content is gone for good.",
   redactOk: "Redact",
   signEdit: "Draw signature/initials …", signClear: "Clear", signHint: "Draw into the box with pen or mouse. Saving it empty deletes the stored one.",
-  burnIn: "Flatten (objects burned into the page, layers dropped)", password: "Password", passwordRepeat: "Repeat password",
+  burnIn: "Flatten (objects and form fields burned into the page, layers dropped)", password: "Password", passwordRepeat: "Repeat password",
   encrypt: "Encrypt with password (AES-256)", plainCopy: "Warning: the original is password protected, this copy can be read without a password.", chooseTarget: "Choose target …",
   pwRule: "Password: 1–127 bytes", pwMismatch: "Passwords do not match", pwWrong: "Wrong password – try again",
   pwFor: (f: string) => `"${f}" is password protected`, unlock: "Open",
@@ -144,6 +149,11 @@ const en: Strings = {
   openNotFound: (f: string) => `"${f}" was not found.`,
   openDenied: (f: string) => `Access to "${f}" was denied.`,
   openFailed: (f: string, why: string) => `Could not open "${f}": ${why}`,
+  // Feedback from the backend
+  undoCut: "Memory limit reached: older steps can no longer be undone.",
+  ocrCancel: "Cancel text recognition", ocrCancelled: "Text recognition cancelled",
+  insertEncrypted: (f: string) => `"${f}" is password protected and cannot be inserted.`,
+  saveDenied: (f: string) => `"${f}" is read-only or access was denied. Your changes are not saved yet – please save to another location.`,
 };
 
 export const STRINGS = { de, en };
