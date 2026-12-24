@@ -104,7 +104,7 @@ impl Open {
         // flach über die offene Datei: eigene Objekte wären danach doppelt (eingebrannt + bearbeitbar);
         // Passwort nur für eine neue Datei: die offene bleibt unberührt
         if (flat || password.is_some()) && own {
-            return Err("Einbrennen/Passwort nicht über die offene Datei speichern".into());
+            return Err("NICHT_UEBER_OFFENE_DATEI".into());
         }
         if own && self.detached {
             return Err(SAVE_AS_ONLY.into());
@@ -122,7 +122,7 @@ impl Open {
         // `pdf::save` arbeitet auf einer Kopie: nach einer Panik bleibt höchstens die Temp-Datei → weg damit
         catch_unwind(AssertUnwindSafe(|| pdf::save(&self.doc, items, dest, flat, crypt))).unwrap_or_else(|_| {
             let _ = std::fs::remove_file(pdf::tmp_path(dest));
-            Err("Interner Fehler beim Speichern".into())
+            Err("INTERNER_FEHLER_SPEICHERN".into())
         })?;
         if own {
             self.stamp = file_stamp(&self.path);
@@ -159,7 +159,7 @@ impl Open {
     /// Mehrere Felder (Seite, Feld) in einem Undo-Schritt; ein Fehler → keines.
     pub fn form_create(&mut self, fields: &[(i32, form::NewField)]) -> Result<PageState, String> {
         if fields.is_empty() {
-            return Err("keine Felder".into());
+            return Err("KEINE_FELDER".into());
         }
         // ponytail: `create` liest je Feld alle Feldnamen des Dokuments; bündeln, wenn große PDFs haken
         self.apply(|d| fields.iter().try_for_each(|(page, f)| form::create(d, *page, f)).map(|()| pdf::OpResult::default()))
@@ -175,7 +175,7 @@ impl Open {
             let r = f(&mut self.doc)?;
             Ok((r, pdf::to_bytes(&self.doc)?))
         }))
-        .unwrap_or_else(|_| Err("Interner Fehler, voriger Stand wurde geladen".to_string()));
+        .unwrap_or_else(|_| Err("INTERNER_FEHLER".to_string()));
         let (r, bytes) = match res {
             Ok(x) => x,
             Err(e) => {
@@ -198,7 +198,7 @@ impl Open {
     }
 
     pub fn load(&mut self, rev: usize) -> Result<(), String> {
-        let bytes = self.snaps.get(rev).and_then(Option::as_ref).ok_or("Stand nicht mehr verfügbar")?;
+        let bytes = self.snaps.get(rev).and_then(Option::as_ref).ok_or("STAND_NICHT_VERFUEGBAR")?;
         self.doc = PdfDocument::from_bytes(bytes).map_err(|e| e.to_string())?;
         self.rev = rev;
         self.edits += 1;
@@ -264,7 +264,7 @@ impl Worker {
         tauri::async_runtime::spawn_blocking(move || rx.recv())
             .await
             .map_err(|e| e.to_string())?
-            .map_err(|_| "PDF-Auftrag abgebrochen".to_string())?
+            .map_err(|_| "PDF_AUFTRAG_ABGEBROCHEN".to_string())?
     }
 }
 
@@ -276,7 +276,7 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 }
 
 fn doc(d: &mut Docs, id: u32) -> Result<&mut Open, String> {
-    d.get_mut(&id).ok_or_else(|| "PDF nicht geöffnet".into())
+    d.get_mut(&id).ok_or_else(|| "PDF_NICHT_GEOEFFNET".into())
 }
 
 #[tauri::command]
@@ -488,7 +488,7 @@ async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState,
     w.run(move |d| {
         let o = doc(d, id)?;
         if o.edits != edits {
-            return Err("Dokument wurde während der Texterkennung geändert".into());
+            return Err("DOKUMENT_GEAENDERT".into());
         }
         o.apply(|d| Ok(pdf::OpResult { warning: ocr::finish(d, &found)?, ..Default::default() }))
     })

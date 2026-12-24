@@ -23,7 +23,7 @@ fn err(e: Error) -> String {
 /// Neue Notiz-PDF mit einer leeren A4-Seite, atomar geschrieben.
 pub fn new_pdf(path: &Path) -> Result<(), String> {
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-        return Err("Dateiname muss auf .pdf enden".into());
+        return Err("DATEINAME_OHNE_PDF".into());
     }
     let mut d = PdfDocument::new();
     d.new_page(Size::A4).map_err(err)?;
@@ -101,7 +101,7 @@ pub fn template(doc: &mut PdfDocument, index: i32, t: Template) -> Result<(), St
 /// Markdown-Quelltext einer Seite, `None` = keine Markdown-Seite.
 pub fn markdown(doc: &PdfDocument, index: i32) -> Result<Option<String>, String> {
     if !(0..doc.page_count().map_err(err)?).contains(&index) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     let page = doc.find_page(index).map_err(err)?;
     match page.get_dict(MD_KEY).map_err(err)? {
@@ -611,19 +611,19 @@ impl Laid<'_> {
 /// Rückgabe = Hinweis (zu lang, fehlende Zeichen, Objekte unterhalb des Seitenendes).
 pub fn render(doc: &mut PdfDocument, index: i32, source: &str, insert: bool, formulas: &[Formula]) -> Result<Option<String>, String> {
     if source.chars().count() > MD_LIMIT {
-        return Err(format!("Markdown zu lang (max. {MD_LIMIT} Zeichen)"));
+        return Err(format!("MARKDOWN_ZU_LANG: {MD_LIMIT}"));
     }
     if source.contains('\0') {
-        return Err("Markdown enthält ein Nullzeichen".into());
+        return Err("MARKDOWN_NULLZEICHEN".into());
     }
     let count = doc.page_count().map_err(err)?;
     if insert {
         if !(0..=count).contains(&index) {
-            return Err("ungültige Position".into());
+            return Err("UNGUELTIGE_POSITION".into());
         }
         doc.new_page_at(index, Size::A4).map_err(err)?;
     } else if markdown(doc, index)?.is_none() {
-        return Err("keine Markdown-Seite".into());
+        return Err("KEINE_MARKDOWN_SEITE".into());
     }
     let page = doc.load_pdf_page(index).map_err(err)?;
     let mut obj = page.object();
@@ -874,7 +874,7 @@ pub fn render(doc: &mut PdfDocument, index: i32, source: &str, insert: bool, for
             Some(a) => a,
             None => {
                 obj.dict_put("Annots", doc.new_array().map_err(err)?).map_err(err)?;
-                annots_of(&obj).map_err(err)?.ok_or("Annots fehlt")?
+                annots_of(&obj).map_err(err)?.ok_or("ANNOTS_FEHLT")?
             }
         };
         arr.array_push(l).map_err(err)?;
@@ -988,13 +988,13 @@ fn dest_page(doc: &PdfDocument, node: &PdfObject) -> Result<Option<i32>, Error> 
 pub fn set_outline(doc: &mut PdfDocument, marks: &[Mark]) -> Result<(), String> {
     let count = doc.page_count().map_err(err)?;
     if marks.len() > 5000 {
-        return Err("zu viele Lesezeichen".into());
+        return Err("ZU_VIELE_LESEZEICHEN".into());
     }
     let mut prev: i64 = -1;
     for m in marks {
         let ok = i64::from(m.level) <= prev + 1 && m.level <= MAX_LEVEL && m.title.chars().count() <= 500 && !m.title.contains('\0') && (-1..count).contains(&m.page);
         if !ok {
-            return Err(format!("ungültiges Lesezeichen: {}", m.title));
+            return Err(format!("UNGUELTIGES_LESEZEICHEN: {}", m.title));
         }
         prev = i64::from(m.level);
     }

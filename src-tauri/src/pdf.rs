@@ -36,7 +36,7 @@ pub enum Crypt<'a> {
 /// Grenze der MuPDF-Schreiboptionen (128-Byte-Puffer inkl. Null; länger panickt dort).
 pub fn check_password(pw: &str) -> Result<(), String> {
     if pw.is_empty() || pw.len() > 127 || pw.contains('\0') {
-        return Err("Passwort: 1–127 Byte, kein Nullzeichen".into());
+        return Err("PASSWORT_UNGUELTIG".into());
     }
     Ok(())
 }
@@ -102,13 +102,13 @@ const RENDER_MAX_PIXELS: f32 = 50e6;
 const IMAGE_MAX_PIXELS: u64 = 128 << 20;
 
 fn load_image(bytes: &[u8]) -> Result<Image, String> {
-    let img = Image::from_bytes(bytes).map_err(|e| format!("Bild nicht lesbar: {e}"))?;
+    let img = Image::from_bytes(bytes).map_err(|e| format!("BILD_NICHT_LESBAR: {e}"))?;
     let (w, h) = (img.width() as u64, img.height() as u64);
     if w == 0 || h == 0 {
-        return Err("leeres Bild".into());
+        return Err("BILD_LEER".into());
     }
     if w.saturating_mul(h) > IMAGE_MAX_PIXELS {
-        return Err("Bild zu groß".into());
+        return Err("BILD_ZU_GROSS".into());
     }
     Ok(img)
 }
@@ -400,7 +400,7 @@ fn grid_width(w: f32) -> f32 {
 /// Aussehen von Koordinatensystem/Körper: MuPDF zeichnet Ink nur in einer Breite und einem Muster → nach `update`
 /// eigenes Erscheinungsbild (Gitter dünn, Achsen in Strichbreite; verdeckte Kanten gestrichelt), PDF-Koordinaten, BBox = Rect.
 fn lines_ap(doc: &mut PdfDocument, page: &PdfPage, annot: &PdfAnnotation, it: &Item) -> Result<(), Error> {
-    let bad = || Error::InvalidArgument("Annotation ohne Rect".into());
+    let bad = || Error::InvalidArgument("ANNOTATION_OHNE_RECT".into());
     let b = page.bounds()?;
     let inv = page.ctm()?.invert().ok_or_else(bad)?;
     let mut ap = annot.object().get_dict("AP")?.ok_or_else(bad)?;
@@ -509,10 +509,10 @@ const STAMP_NAME: &str = "PDFNoteImage";
 pub fn image_b64(bytes: &[u8]) -> Result<String, String> {
     use base64::Engine;
     if !(bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"\xFF\xD8\xFF")) {
-        return Err("nur PNG oder JPEG".into());
+        return Err("BILD_FORMAT".into());
     }
     if bytes.len() / 3 * 4 > IMAGE_MAX {
-        return Err("Bild zu groß".into());
+        return Err("BILD_ZU_GROSS".into());
     }
     load_image(bytes)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -525,13 +525,13 @@ pub fn crop_b64(b64: &str, f: [f32; 4]) -> Result<String, String> {
     let e = base64::engine::general_purpose::STANDARD;
     let [l, t, r, b] = f.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { -1.0 });
     if l < 0.0 || t < 0.0 || r <= l || b <= t {
-        return Err("Zuschnitt ungültig".into());
+        return Err("ZUSCHNITT_UNGUELTIG".into());
     }
     let src = load_image(&e.decode(b64).map_err(|e| e.to_string())?)?.to_pixmap().map_err(|e| e.to_string())?;
     let (w, h) = (src.width() as f32, src.height() as f32);
     let (x0, y0) = (((l * w).round() as usize).min(w as usize - 1), ((t * h).round() as usize).min(h as usize - 1));
     let (x1, y1) = (((r * w).round() as usize).clamp(x0 + 1, w as usize), ((b * h).round() as usize).clamp(y0 + 1, h as usize));
-    let cs = src.color_space().ok_or("Bild ohne Farbraum")?;
+    let cs = src.color_space().ok_or("BILD_OHNE_FARBRAUM")?;
     let mut out = mupdf::Pixmap::new_with_w_h(&cs, (x1 - x0) as i32, (y1 - y0) as i32, src.alpha()).map_err(|e| e.to_string())?;
     let (n, ss, ds) = (src.n() as usize, src.stride() as usize, out.stride() as usize);
     let row = (x1 - x0) * n;
@@ -539,7 +539,7 @@ pub fn crop_b64(b64: &str, f: [f32; 4]) -> Result<String, String> {
         out.samples_mut()[(y - y0) * ds..][..row].copy_from_slice(&src.samples()[y * ss + x0 * n..][..row]);
     }
     let mut png = Vec::new();
-    out.write_to(&mut png, ImageFormat::PNG).map_err(|e| format!("Bild nicht zuschneidbar: {e}"))?;
+    out.write_to(&mut png, ImageFormat::PNG).map_err(|e| format!("BILD_NICHT_ZUSCHNEIDBAR: {e}"))?;
     Ok(e.encode(png))
 }
 
@@ -577,7 +577,7 @@ fn add_stamp(doc: &mut PdfDocument, page: &mut PdfPage, rect: Rect, it: &Item) -
 /// Gedrehtes Bild: MuPDF erzeugt das Stamp-Aussehen bei `update` neu (BBox 0 0 1 1) → danach ersetzen.
 /// BBox = ungedrehte Größe, /Matrix dreht; PDF bildet die gedrehte BBox auf Rect ab (gleich groß → nur verschoben).
 fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item) -> Result<(), Error> {
-    let bad = || Error::InvalidArgument("Stamp ohne Aussehen".into());
+    let bad = || Error::InvalidArgument("STAMP_OHNE_AUSSEHEN".into());
     let mut ap = annot.object().get_dict("AP")?.ok_or_else(bad)?;
     let res = ap.get_dict("N")?.ok_or_else(bad)?.get_dict("Resources")?.ok_or_else(bad)?;
     let (w, h) = ((it.points[0][0] - it.points[1][0]).abs().max(0.01), (it.points[0][1] - it.points[1][1]).abs().max(0.01));
@@ -603,7 +603,7 @@ fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item) -> Resu
 /// Stamp-Bild zurück als PNG. Nur was `add_stamp` schreibt (8 bit, Grau/RGB, optional SMask);
 /// sonst Fehler → Annotation bleibt als fremde stehen.
 fn stamp_png(annot: &PdfAnnotation) -> Result<Vec<u8>, Error> {
-    let bad = || Error::InvalidArgument("Stamp-Bild nicht lesbar".into());
+    let bad = || Error::InvalidArgument("STAMP_BILD_UNLESBAR".into());
     let mut o = annot.object();
     for k in ["AP", "N", "Resources", "XObject", "I"] {
         o = o.get_dict(k)?.ok_or_else(bad)?;
@@ -873,7 +873,7 @@ pub fn layer_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
 pub fn add_items(doc: &mut PdfDocument, items: &[Item], layers: bool) -> Result<(), String> {
     let count = doc.page_count().map_err(|e| e.to_string())?;
     if let Some(bad) = items.iter().find(|it| !it.valid(count)) {
-        return Err(format!("ungültiges Objekt auf Seite {}", bad.page + 1));
+        return Err(format!("UNGUELTIGES_OBJEKT: {}", bad.page + 1));
     }
     let need = if layers { [2, 3].map(|l| items.iter().any(|it| it.layer() == l)) } else { [false; 2] };
     let groups = add_layers(doc, need).map_err(|e| e.to_string())?;
@@ -939,7 +939,7 @@ pub fn save(doc: &PdfDocument, items: &[Item], path: &Path, flat: bool, crypt: C
         copy.bake(true, true).map_err(|e| e.to_string())?;
         // MuPDF verschluckt Fehler beim Einbrennen → nachsehen, sonst ginge eine halbfertige Kopie raus
         if !baked(&copy).map_err(|e| e.to_string())? {
-            return Err("Einbrennen fehlgeschlagen".into());
+            return Err("EINBRENNEN_FEHLGESCHLAGEN".into());
         }
     }
     save_atomic(&copy, path, crypt)
@@ -1070,7 +1070,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         PageOp::Blank { at, width, height, template } => {
             let ok = at_ok(*at) && [width, height].iter().all(|v| v.is_finite() && (10.0..=14_400.0).contains(*v));
             if !ok {
-                return Err("ungültige Seite".into());
+                return Err("UNGUELTIGE_SEITE".into());
             }
             doc.new_page_at(*at, Size::new(*width, *height)).map_err(err)?;
             if let Some(t) = template {
@@ -1080,7 +1080,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         }
         PageOp::InsertFile { at, path } => {
             if !at_ok(*at) {
-                return Err("ungültige Position".into());
+                return Err("UNGUELTIGE_POSITION".into());
             }
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             let is_pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
@@ -1103,7 +1103,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         }
         PageOp::Rotate { index } => {
             if !idx_ok(*index) {
-                return Err("ungültige Seite".into());
+                return Err("UNGUELTIGE_SEITE".into());
             }
             let mut page = doc.load_pdf_page(*index).map_err(err)?;
             let r = page.rotation().map_err(err)?;
@@ -1112,7 +1112,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         }
         PageOp::Delete { index } => {
             if !idx_ok(*index) || count == 1 {
-                return Err("letzte Seite kann nicht gelöscht werden".into());
+                return Err("LETZTE_SEITE".into());
             }
             doc.delete_page(*index).map_err(err)?;
             Ok(OpResult::default())
@@ -1129,7 +1129,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         PageOp::DeletePages { indices } => {
             let ix = page_set(indices, count)?;
             if ix.len() as i32 == count {
-                return Err("letzte Seite kann nicht gelöscht werden".into());
+                return Err("LETZTE_SEITE".into());
             }
             for i in ix.into_iter().rev() {
                 doc.delete_page(i).map_err(err)?;
@@ -1137,15 +1137,15 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
             Ok(OpResult::default())
         }
         PageOp::Paste { at } => {
-            let bytes = PAGE_CLIP.lock().map_err(|e| e.to_string())?.clone().ok_or("Zwischenablage leer")?;
+            let bytes = PAGE_CLIP.lock().map_err(|e| e.to_string())?.clone().ok_or("ZWISCHENABLAGE_LEER")?;
             if !at_ok(*at) {
-                return Err("ungültige Position".into());
+                return Err("UNGUELTIGE_POSITION".into());
             }
             insert_pdf_bytes(doc, &bytes, *at).map_err(err)
         }
         PageOp::Move { from, to } => {
             if !idx_ok(*from) || !idx_ok(*to) {
-                return Err("ungültige Seite".into());
+                return Err("UNGUELTIGE_SEITE".into());
             }
             doc.move_page(*from as usize, *to as usize).map_err(err)?;
             Ok(OpResult::default())
@@ -1176,7 +1176,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         PageOp::NewField { page, field } if idx_ok(*page) => crate::form::create(doc, *page, field).map(|_| OpResult::default()),
         PageOp::DeleteField { page, xref } if idx_ok(*page) => crate::form::delete(doc, *page, *xref).map(|_| OpResult::default()),
         PageOp::PlaceField { page, xref, rect } if idx_ok(*page) => crate::form::place(doc, *page, *xref, *rect).map(|_| OpResult::default()),
-        PageOp::Field { .. } | PageOp::NewField { .. } | PageOp::DeleteField { .. } | PageOp::PlaceField { .. } | PageOp::Unlink { .. } | PageOp::Space { .. } | PageOp::Redact { .. } => Err("ungültige Seite".into()),
+        PageOp::Field { .. } | PageOp::NewField { .. } | PageOp::DeleteField { .. } | PageOp::PlaceField { .. } | PageOp::Unlink { .. } | PageOp::Space { .. } | PageOp::Redact { .. } => Err("UNGUELTIGE_SEITE".into()),
     }
 }
 
@@ -1186,7 +1186,7 @@ fn page_set(indices: &[i32], count: i32) -> Result<Vec<i32>, String> {
     v.sort_unstable();
     v.dedup();
     if v.is_empty() || v.iter().any(|i| !(0..count).contains(i)) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     Ok(v)
 }
@@ -1892,7 +1892,7 @@ mod tests {
         png.extend(20_000u32.to_be_bytes());
         png.extend(20_000u32.to_be_bytes());
         png.extend(b"\x08\x02\0\0\0\0\0\0\0\0\0\0\0IDAT\0\0\0\0\0\0\0\0IEND\0\0\0\0");
-        assert_eq!(image_b64(&png).unwrap_err(), "Bild zu groß");
+        assert_eq!(image_b64(&png).unwrap_err(), "BILD_ZU_GROSS");
     }
 
     #[test]

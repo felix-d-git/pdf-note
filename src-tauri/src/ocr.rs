@@ -104,9 +104,9 @@ pub struct Word {
 /// der PDF), sofort wieder gelöscht; deren unsichtbarer Text liefert Wörter samt Lage.
 fn recognize(doc: &PdfDocument, index: i32, datadir: &Path, tmpdir: &Path) -> Result<Vec<Word>, String> {
     let dir = ascii(plain(datadir));
-    let dir_s = dir.to_str().filter(|s| !s.contains(',')).ok_or("OCR-Sprachdaten: Pfad nicht verwendbar")?;
+    let dir_s = dir.to_str().filter(|s| !s.contains(',')).ok_or("OCR_PFAD_UNBRAUCHBAR")?;
     if !dir.join("deu.traineddata").is_file() {
-        return Err("OCR-Sprachdaten fehlen".into());
+        return Err("OCR_DATEN_FEHLEN".into());
     }
     let page = doc.load_page(index).map_err(err)?;
     let b = page.bounds().map_err(err)?;
@@ -204,7 +204,7 @@ fn embed(doc: &mut PdfDocument, index: i32, words: &[Word]) -> Result<(), String
     let page = doc.load_pdf_page(index).map_err(err)?;
     let all: String = words.iter().map(|w| w.text.as_str()).collect();
     let fonts = substitute(doc, &page, "Helvetica", &all, &mut Vec::new()).map_err(err)?;
-    let inv = base_matrix(&page).map_err(err)?.invert().ok_or("Seite nicht abbildbar")?;
+    let inv = base_matrix(&page).map_err(err)?.invert().ok_or("SEITE_NICHT_ABBILDBAR")?;
     let mut s = b"q\n".to_vec();
     s.extend(contents(&page).map_err(err)?);
     let mut t = format!("\nQ\nBT\n3 Tr\n/{} 1 Tf\n", fonts.keys[0]);

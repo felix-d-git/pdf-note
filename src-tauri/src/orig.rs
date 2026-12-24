@@ -276,7 +276,7 @@ fn find(doc: &PdfDocument, index: i32) -> Result<(PdfPage, Vec<u8>, Vec<Found>),
 pub fn boxes(doc: &PdfDocument, index: i32) -> Result<Vec<[f32; 4]>, String> {
     let err = |e: Error| e.to_string();
     if !(0..doc.page_count().map_err(err)?).contains(&index) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     if crate::pdf::is_scan(doc, index).map_err(err)? {
         return Ok(Vec::new());
@@ -297,23 +297,23 @@ pub struct Edit {
 pub fn edit(doc: &mut PdfDocument, index: i32, edits: &[Edit]) -> Result<(), String> {
     let err = |e: Error| e.to_string();
     if !(0..doc.page_count().map_err(err)?).contains(&index) || crate::pdf::is_scan(doc, index).map_err(err)? {
-        return Err("Seite nicht bearbeitbar".into());
+        return Err("SEITE_NICHT_BEARBEITBAR".into());
     }
     let (page, mut s, found) = find(doc, index).map_err(err)?;
     let mut todo: Vec<(&Found, Option<Matrix>)> = Vec::new();
     for e in edits {
-        let f = found.get(e.index).ok_or("Objekt nicht gefunden")?;
+        let f = found.get(e.index).ok_or("OBJEKT_NICHT_GEFUNDEN")?;
         if todo.iter().any(|(t, _)| std::ptr::eq(*t, f)) {
-            return Err("Objekt doppelt geändert".into());
+            return Err("OBJEKT_DOPPELT".into());
         }
         let m = match e.matrix {
             None => None,
             Some(v) => {
                 let ok = v.iter().all(|x| x.is_finite() && x.abs() < 1e5) && (v[0] * v[3] - v[1] * v[2]).abs() > 1e-6;
                 if !ok {
-                    return Err("ungültige Abbildung".into());
+                    return Err("UNGUELTIGE_ABBILDUNG".into());
                 }
-                let inv = f.ctm.invert().ok_or("Objekt nicht abbildbar")?;
+                let inv = f.ctm.invert().ok_or("OBJEKT_NICHT_ABBILDBAR")?;
                 // im Objektraum: erst in App-Koordinaten, dort abbilden, zurück
                 Some(mul(&mul(&f.ctm, &Matrix::new(v[0], v[1], v[2], v[3], v[4], v[5])), &inv))
             }
@@ -324,7 +324,7 @@ pub fn edit(doc: &mut PdfDocument, index: i32, edits: &[Edit]) -> Result<(), Str
     todo.sort_by_key(|(f, _)| std::cmp::Reverse(f.start));
     // kaputter Stream kann verschachtelte Bereiche liefern → nicht schneiden
     if todo.windows(2).any(|w| w[1].0.end > w[0].0.start) {
-        return Err("Objekte überlappen im Stream".into());
+        return Err("OBJEKTE_UEBERLAPPEN".into());
     }
     for (f, m) in todo {
         match m {
@@ -352,10 +352,10 @@ pub(crate) fn space(doc: &mut PdfDocument, index: i32, y: f32, dy: f32) -> Resul
     let b = page.bounds().map_err(err)?;
     let (w, h) = (b.x1 - b.x0, b.y1 - b.y0);
     if !(y.is_finite() && dy.is_finite() && (0.0..h).contains(&y) && dy >= 1.0 && h + dy <= 14_400.0) {
-        return Err("ungültiger Platz".into());
+        return Err("UNGUELTIGER_PLATZ".into());
     }
     let m = mul(&page.ctm().map_err(err)?, &Matrix::new_translate(-b.x0, -b.y0));
-    let inv = m.invert().ok_or("Seite nicht umkehrbar")?;
+    let inv = m.invert().ok_or("SEITE_NICHT_UMKEHRBAR")?;
     let to_pdf = |x: f32, y: f32| inv.transform_xy(x, y);
     // Verschiebung im PDF-Raum (Konjugat einer Translation ist eine Translation)
     let (o, s) = (to_pdf(0.0, 0.0), to_pdf(0.0, dy));
@@ -446,7 +446,7 @@ pub(crate) fn redact(doc: &mut PdfDocument, index: i32, rect: [f32; 4]) -> Resul
     let err = |e: Error| e.to_string();
     let [x0, y0, x1, y1] = rect;
     if !(rect.iter().all(|v| v.is_finite()) && x1 > x0 && y1 > y0) {
-        return Err("ungültiger Bereich".into());
+        return Err("UNGUELTIGER_BEREICH".into());
     }
     let mut page = doc.load_pdf_page(index).map_err(err)?;
     // App-Koordinaten = Seitenkoordinaten (nach Drehung) minus Ursprung der Seitenbox

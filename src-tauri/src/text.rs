@@ -123,7 +123,7 @@ pub struct CharLine {
 pub fn chars(doc: &PdfDocument, index: i32) -> Result<Vec<CharLine>, String> {
     let err = |e: Error| e.to_string();
     if !(0..doc.page_count().map_err(err)?).contains(&index) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     let page = doc.load_page(index).map_err(err)?;
     let b = page.bounds().map_err(err)?;
@@ -208,13 +208,13 @@ fn group(lines: Vec<Line>) -> Vec<Para> {
 fn check_page(doc: &PdfDocument, index: i32) -> Result<(), String> {
     let err = |e: Error| e.to_string();
     if !(0..doc.page_count().map_err(err)?).contains(&index) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     if crate::pdf::is_scan(doc, index).map_err(err)? {
-        return Err("Scan-Seite: kein Text".into());
+        return Err("SCAN_SEITE".into());
     }
     if crate::notebook::markdown(doc, index)?.is_some() {
-        return Err("Markdown-Seite: Text im Markdown-Editor ändern".into());
+        return Err("MARKDOWN_SEITE".into());
     }
     Ok(())
 }
@@ -222,7 +222,7 @@ fn check_page(doc: &PdfDocument, index: i32) -> Result<(), String> {
 /// Absätze einer Seite in Lesereihenfolge. Scan- und Markdown-Seiten: keine.
 pub fn paragraphs(doc: &PdfDocument, index: i32) -> Result<Vec<Para>, String> {
     match check_page(doc, index) {
-        Err(e) if e.starts_with("Scan") || e.starts_with("Markdown") => return Ok(Vec::new()),
+        Err(e) if e == "SCAN_SEITE" || e == "MARKDOWN_SEITE" => return Ok(Vec::new()),
         r => r?,
     }
     Ok(group(lines(&doc.load_pdf_page(index).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?))
@@ -611,17 +611,17 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
         && e.color.is_none_or(|c| c.iter().all(|v| (0.0..=1.0).contains(v)))
         && e.text.chars().count() <= 20_000;
     if !ok {
-        return Err("ungültige Textänderung".into());
+        return Err("UNGUELTIGE_TEXTAENDERUNG".into());
     }
     let page = doc.load_pdf_page(index).map_err(err)?;
     let all = lines(&page).map_err(err)?;
     let paras = group(all.clone());
-    let p = paras.get(e.para).ok_or("Absatz nicht gefunden")?;
+    let p = paras.get(e.para).ok_or("ABSATZ_NICHT_GEFUNDEN")?;
     let others: Vec<[f32; 4]> = all.iter().filter(|l| !p.lines.iter().any(|m| m.bbox == l.bbox && m.text == l.text)).map(|l| l.bbox).collect();
 
     // alten Text entfernen: schmales Band je Zeile (Grundlinie bis Mittellänge) trifft nur Glyphen dieser Zeile
     let base = base_matrix(&page).map_err(err)?;
-    let inv = base.invert().ok_or("Seite nicht abbildbar")?;
+    let inv = base.invert().ok_or("SEITE_NICHT_ABBILDBAR")?;
     let b = page.bounds().map_err(err)?;
     let bands: Vec<Rect> = p.lines.iter().map(|l| Rect::new(l.bbox[0] + b.x0, l.base - 0.5 * l.size + b.y0, l.bbox[2] + b.x0, l.base + 0.05 * l.size + b.y0)).collect();
     drop(page); // sonst liefert MuPDF beim Neuladen dieselbe Seite samt Anmerkungsliste
@@ -702,14 +702,14 @@ pub fn edit(doc: &mut PdfDocument, index: i32, e: &TextEdit) -> Result<Option<St
 pub fn move_paras(doc: &mut PdfDocument, index: i32, paras: &[usize], dx: f32, dy: f32, delete: bool) -> Result<Option<String>, String> {
     let before = paragraphs(doc, index)?;
     // einzeilig: Rahmen etwas weiter, sonst bricht die breitere Ersatzschrift die Zeile beim bloßen Verschieben um
-    let targets = paras.iter().map(|&i| before.get(i).map(|p| (p.text.clone(), p.bbox, (p.bbox[3] - p.bbox[1] < 1.6 * p.size).then(|| (p.bbox[2] - p.bbox[0]) * 1.3 + 2.0 * p.size))).ok_or("Absatz nicht gefunden")).collect::<Result<Vec<_>, _>>()?;
+    let targets = paras.iter().map(|&i| before.get(i).map(|p| (p.text.clone(), p.bbox, (p.bbox[3] - p.bbox[1] < 1.6 * p.size).then(|| (p.bbox[2] - p.bbox[0]) * 1.3 + 2.0 * p.size))).ok_or("ABSATZ_NICHT_GEFUNDEN")).collect::<Result<Vec<_>, _>>()?;
     // vorderster in Schieberichtung zuerst: sonst „überdeckt" ein Absatz die noch nicht verschobenen Mitläufer
     let ahead = |b: &[f32; 4]| (b[0] + b[2]) * dx + (b[1] + b[3]) * dy;
     let mut targets = targets;
     targets.sort_by(|a, b| ahead(&b.1).total_cmp(&ahead(&a.1)));
     let mut notes = Vec::new();
     for (text, bb, width) in targets {
-        let i = paragraphs(doc, index)?.iter().position(|p| p.text == text && p.bbox.iter().zip(bb).all(|(a, b)| (a - b).abs() < 0.5)).ok_or("Absatz nicht gefunden")?;
+        let i = paragraphs(doc, index)?.iter().position(|p| p.text == text && p.bbox.iter().zip(bb).all(|(a, b)| (a - b).abs() < 0.5)).ok_or("ABSATZ_NICHT_GEFUNDEN")?;
         let e = if delete { TextEdit { para: i, ..Default::default() } } else { TextEdit { para: i, text, dx, dy, width, ..Default::default() } };
         notes.extend(edit(doc, index, &e)?);
     }

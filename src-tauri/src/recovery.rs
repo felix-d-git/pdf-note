@@ -42,7 +42,7 @@ pub fn key_for(id: u32) -> String {
 /// Nur Kennungen aus dem Frontend, nie Pfade.
 pub fn file(dir: &Path, key: &str) -> Result<PathBuf, String> {
     if key.is_empty() || key.len() > 80 || !key.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
-        return Err("ungültige Kennung".into());
+        return Err("UNGUELTIGE_KENNUNG".into());
     }
     Ok(dir.join(format!("{key}.pdf")))
 }
@@ -52,12 +52,12 @@ fn read_meta(file: &Path) -> Option<Meta> {
 }
 
 pub fn meta(file: &Path) -> Result<Meta, String> {
-    read_meta(file).ok_or_else(|| "Sicherung beschädigt".into())
+    read_meta(file).ok_or_else(|| "SICHERUNG_BESCHAEDIGT".into())
 }
 
 /// Stand nach `<kennung>.part` schreiben (atomar, `pdf::save`); erst `commit` macht ihn gültig.
 pub fn write_part(file: &Path, bytes: &[u8], items: &[pdf::Item]) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(file.parent().ok_or("kein Ordner")?).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(file.parent().ok_or("KEIN_ORDNER")?).map_err(|e| e.to_string())?;
     let doc = mupdf::pdf::PdfDocument::from_bytes(bytes).map_err(|e| e.to_string())?;
     let part = file.with_extension("part");
     pdf::save(&doc, items, &part, false, pdf::Crypt::Keep)?;
