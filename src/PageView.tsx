@@ -1416,7 +1416,8 @@ export function PageView(p: PageProps) {
       {/* Felder in PDF-Reihenfolge → Tab springt zum nächsten; Haken/Punkt zeigt das Seitenbild, Eingabe liegt unsichtbar darüber */}
       {flist.map((f) => {
         const [x0, y0, x1, y1] = f.rect;
-        const autoSize = (v: string) => autoFontSize(x1 - x0, y1 - y0, textWidth1pt(v), f.multiline);
+        // Auswahlfelder höchstens 12 pt: die Größe gilt dort auch für die Optionen
+        const autoSize = (v: string) => Math.min(autoFontSize(x1 - x0, y1 - y0, textWidth1pt(v), f.multiline), f.kind === "text" ? Infinity : 12);
         const style = { left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, fontSize: (f.size || autoSize(f.value)) * zoom, fontFamily: "Helvetica, Arial, sans-serif" };
         const cls = "absolute rounded-xs outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed";
         const key = `${f.xref}:${f.value}`;
@@ -1466,7 +1467,10 @@ export function PageView(p: PageProps) {
               commit(e.currentTarget.value);
             }}
             onKeyDown={(e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-              if (e.key === "Escape") e.currentTarget.value = f.value;
+              if (e.key === "Escape") {
+                e.currentTarget.value = f.value;
+                e.currentTarget.style.fontSize = `${style.fontSize}px`;
+              }
               if (e.key === "Escape" || (e.key === "Enter" && (!f.multiline || e.ctrlKey))) e.currentTarget.blur();
             }} />
         );
