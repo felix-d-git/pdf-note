@@ -36,6 +36,10 @@ export function comboOf(e: { key: string; ctrlKey: boolean; shiftKey: boolean })
   return `${e.ctrlKey ? "Strg+" : ""}${shift ? "Umschalt+" : ""}${NAMES[e.key] ?? (one ? e.key.toUpperCase() : e.key)}`;
 }
 
+const GLOBAL: string[] = [KEYS.save, KEYS.open, KEYS.close, KEYS.nextTab, KEYS.prevTab, KEYS.help, KEYS.palette];
+/** Kürzel des ganzen Programms: wirken auch, während auf der Seite ein Editor oder Feld-Fenster den Fokus hat */
+export const isGlobal = (e: Parameters<typeof comboOf>[0]) => GLOBAL.includes(comboOf(e));
+
 const REV: Record<string, string> = Object.fromEntries(Object.entries(NAMES).map(([k, v]) => [v, k]));
 /** Kombination wie in `KEYS` → Tastendruck wie im Browser (Umkehrung von `comboOf`; Befehlspalette, Tests) */
 export function pressOf(c: string) {

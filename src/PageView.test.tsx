@@ -446,13 +446,13 @@ test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), 
   fire(page, "pointerup", 140, 120, 0);
   const form = host.querySelector("form") as HTMLFormElement;
   // Optionen-Feld nur beim Auswahltyp
-  // Strg+S erreicht die Speichern-Tastatur auch bei offenem Fenster, andere Kürzel bleiben darin
+  // Programm-Kürzel (Strg+S, Strg+W …) wirken auch bei offenem Fenster, andere Kürzel bleiben darin
   const seen: string[] = [];
   const on = (e: KeyboardEvent) => void seen.push(e.key);
   window.addEventListener("keydown", on);
-  for (const key of ["z", "s"]) act(() => void form.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
+  for (const key of ["z", "s", "w"]) act(() => void form.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
   window.removeEventListener("keydown", on);
-  expect(seen).toEqual(["s"]);
+  expect(seen).toEqual(["s", "w"]);
   const kind = form.querySelector("[name=kind]") as HTMLSelectElement;
   const pickKind = (v: string) => act(() => {
     kind.value = v;
@@ -887,7 +887,7 @@ test("Stift-Radierer löscht nur Striche, nie Textfeld oder Formen; Maus-Radiere
   expect(removed.map((r) => [...r].sort())).toEqual([[1, 2]]);
 });
 
-test("#85 Strg+S im Textfeld erreicht die Speichern-Tastatur, andere Kürzel bleiben im Feld", () => {
+test("#85 Programm-Kürzel (Strg+S, Strg+W …) wirken auch im Textfeld, andere bleiben im Feld", () => {
   const page = mount("lasso");
   fire(page, "pointerdown", 100, 100);
   fire(page, "pointerup", 100, 100, 0);
@@ -895,9 +895,9 @@ test("#85 Strg+S im Textfeld erreicht die Speichern-Tastatur, andere Kürzel ble
   const seen: string[] = [];
   const on = (e: KeyboardEvent) => void seen.push(e.key);
   window.addEventListener("keydown", on);
-  for (const key of ["z", "s"]) act(() => void ta.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
+  for (const key of ["z", "s", "w"]) act(() => void ta.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
   window.removeEventListener("keydown", on);
-  expect(seen).toEqual(["s"]);
+  expect(seen).toEqual(["s", "w"]);
 });
 
 test("#85 Absatz-Editor, den ein neuer Seitenstand schließt, gibt den getippten Text zurück", async () => {

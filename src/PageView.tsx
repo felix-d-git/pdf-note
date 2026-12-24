@@ -11,7 +11,7 @@ import { ColorButton } from "./ColorPicker";
 import { CropBox, HANDLE_CURSOR, HANDLES } from "./Crop";
 import { errText } from "./errors";
 import { T } from "./i18n";
-import { comboOf, KEYS } from "./keys";
+import { isGlobal } from "./keys";
 import { IconBtn, useOutside } from "./ui";
 import { targetLayer } from "./layers";
 import { toolFor, type Settings, type Tool } from "./settings";
@@ -1504,7 +1504,7 @@ export function PageView(p: PageProps) {
         const set = (patch: Partial<NewField>) => p.onProposal?.(id, { ...f, ...patch });
         return (
           <div key={`s${id}`} data-pedit onKeyDown={(e) => {
-            if (comboOf(e) !== KEYS.save) e.stopPropagation();
+            if (!isGlobal(e)) e.stopPropagation();
             if (e.key === "Escape") setSelP(undefined);
           }}>
             <button type="button" data-proposal aria-label={T.proposal(f.name)} title={f.name} aria-expanded={selP === id}
@@ -1575,7 +1575,7 @@ export function PageView(p: PageProps) {
               submitField(e.currentTarget);
             }}
             onKeyDown={(e) => {
-              if (comboOf(e) !== KEYS.save) e.stopPropagation(); // Werkzeug-Kürzel gehören dem Formular
+              if (!isGlobal(e)) e.stopPropagation(); // Werkzeug-Kürzel gehören dem Formular
               if (e.key === "Escape") setNewf(undefined);
             }}
           >
@@ -1620,7 +1620,7 @@ export function PageView(p: PageProps) {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) submitPara(e.currentTarget);
             }}
             onKeyDown={(e) => {
-              if (comboOf(e) !== KEYS.save) e.stopPropagation(); // Strg+Z, Werkzeug-Kürzel gehören dem Absatz
+              if (!isGlobal(e)) e.stopPropagation(); // Strg+Z, Werkzeug-Kürzel gehören dem Absatz
               if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) (document.activeElement as HTMLElement | null)?.blur();
             }}
           >
@@ -1661,7 +1661,7 @@ export function PageView(p: PageProps) {
               defaultValue={edit.text ?? edit.item.text}
               onBlur={(e) => commitText(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (comboOf(e) !== KEYS.save) e.stopPropagation(); // Strg+Z usw. gehören dem Textfeld
+                if (!isGlobal(e)) e.stopPropagation(); // Strg+Z usw. gehören dem Textfeld
                 if (e.key === "Escape") esc.current = true;
                 if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) e.currentTarget.blur();
               }}
