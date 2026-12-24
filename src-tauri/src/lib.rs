@@ -275,6 +275,18 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
+/// Fehlertext: das Schreibziel gehört zu einem anderen offenen Dokument.
+pub const TARGET_OPEN: &str = "ZIEL_OFFEN";
+
+/// Nie still über eine andere offene Datei schreiben; `id` darf sein eigenes Ziel (Strg+S).
+fn free_target(d: &Docs, id: Option<u32>, target: &Path) -> Result<(), String> {
+    let own = id.and_then(|i| d.get(&i)).is_some_and(|o| same_file(target, &o.path));
+    if !own && d.iter().any(|(k, o)| Some(*k) != id && same_file(target, &o.path)) {
+        return Err(TARGET_OPEN.into());
+    }
+    Ok(())
+}
+
 fn doc(d: &mut Docs, id: u32) -> Result<&mut Open, String> {
     d.get_mut(&id).ok_or_else(|| "PDF_NICHT_GEOEFFNET".into())
 }
@@ -333,6 +345,9 @@ async fn save_pdf(
     password: Option<String>,
 ) -> Result<bool, String> {
     w.run(move |d| {
+        if let Some(t) = &target {
+            free_target(d, Some(id), t)?;
+        }
         let o = doc(d, id)?;
         o.save(&items, target.as_deref(), flat, force, password.as_deref())?;
         // `true`: die Kopie gilt als gespeicherter Stand (wiederhergestellt ohne Original)
@@ -550,7 +565,9 @@ async fn form_create(w: tauri::State<'_, Worker>, id: u32, fields: Vec<(i32, for
 
 /// Neue Notiz-PDF anlegen (danach öffnet das Frontend sie als Tab).
 #[tauri::command]
-async fn new_pdf(path: PathBuf) -> Result<(), String> {
+async fn new_pdf(w: tauri::State<'_, Worker>, path: PathBuf) -> Result<(), String> {
+    let p = path.clone();
+    w.run(move |d| free_target(d, None, &p)).await?;
     blocking(move || notebook::new_pdf(&path)).await
 }
 
@@ -743,6 +760,29 @@ mod tests {
             assert_eq!(w.run(|d| Ok(doc(d, 1)?.rev)).await.unwrap(), 1);
         });
         let _ = std::fs::remove_file(path);
+    }
+
+    /// „Speichern unter“ / Kopie auf eine andere offene Datei: abgelehnt, nichts ändert sich.
+    #[test]
+    fn ziel_offen() {
+        let dir = std::env::temp_dir().join(format!("pdf-note-unit-ziel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.pdf"), dir.join("b.pdf"));
+        pdf_at(&a);
+        pdf_at(&b);
+        let mut docs = Docs::new();
+        docs.insert(1, Open::open(a.clone(), None).unwrap().0);
+        docs.insert(2, Open::open(b.clone(), None).unwrap().0);
+        // andere Schreibweise desselben Pfads
+        let alias = dir.join(".").join("B.PDF");
+        for t in [&b, &alias] {
+            assert_eq!(free_target(&docs, Some(1), t), Err(TARGET_OPEN.into()));
+            assert_eq!(free_target(&docs, None, t), Err(TARGET_OPEN.into()));
+        }
+        assert_eq!(free_target(&docs, Some(1), &a), Ok(()));
+        assert_eq!(free_target(&docs, Some(1), &dir.join("neu.pdf")), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
