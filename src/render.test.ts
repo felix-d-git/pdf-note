@@ -45,6 +45,16 @@ describe("render plan", () => {
   });
 });
 
+describe("zwei Ansichten desselben Dokuments", () => {
+  it("#68 weit auseinander: beide Fenster werden geplant und keines verdrängt das andere", () => {
+    const views = [view({ center: 10 }), view({ center: 250 })];
+    const { wanted, jobs } = plan(views, new Map(), L, true);
+    for (const i of [10, 250]) expect(jobs.some((j) => j.key === pageKey(1, i))).toBe(true);
+    const have = new Map([10, 250].map((i) => [pageKey(1, i), entry()]));
+    expect(evict(have, wanted, new Set([1]), 1000)).toEqual([]);
+  });
+});
+
 describe("render plan, zwei Zooms", () => {
   it("Split mit verschiedenem Zoom: nach dem Rendern bleibt nichts zu tun (#88)", () => {
     const views = [view({ scale: 1 }), view({ scale: 2 })];

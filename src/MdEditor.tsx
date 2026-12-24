@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Check, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { errText } from "./errors";
 import { T } from "./i18n";
 import { formulas } from "./math";
 import { BTN as btn, IconBtn, on } from "./ui";
@@ -20,7 +21,7 @@ export function MdEditor({ title, source, onChange, onApply, onCancel }: {
           const buf = await invoke<ArrayBuffer>("markdown_preview", { source, formulas: fs, scale: 1.5 });
           if (live) setPreview({ url: URL.createObjectURL(new Blob([buf], { type: "image/png" })) });
         } catch (e) {
-          if (live) setPreview((p) => ({ url: p.url, error: String(e) }));
+          if (live) setPreview((p) => ({ url: p.url, error: errText(e) }));
         }
       })();
     }, 250);
@@ -34,7 +35,7 @@ export function MdEditor({ title, source, onChange, onApply, onCancel }: {
   return (
     <div className="absolute inset-4 z-20 flex flex-col gap-2 rounded-xs border border-line bg-surface p-3">
       <div className="text-sm text-ink-2">
-        {title} – # Überschrift, - Liste, &gt; Zitat, ``` Code, **fett**, *kursiv*, `Code`, [Link](https://…), | Tabelle |, $Formel$, $$Block$$
+        {title} – {T.mdSyntax}
       </div>
       <div className="flex min-h-0 flex-1 gap-2">
         <textarea

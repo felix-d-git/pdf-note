@@ -7,6 +7,7 @@ import { ArrowLeftRight, CircleHelp, Columns2, File, FileWarning, FolderOpen, Gr
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { dropDoc } from "./docstore";
+import { errText } from "./errors";
 import { DocView, PageState, toSnap, type DocApi, type Snap } from "./DocView";
 import { CmdPalette, Help } from "./help";
 import { T } from "./i18n";
@@ -125,7 +126,7 @@ export default function App() {
         const hit = await Promise.all([...apis.values()].map((a) => a.dropImage(b64, x, y)));
         if (!hit.includes(true) && current) await apis.get(String(current.id))?.dropImage(b64);
       } catch (e) {
-        setError(`Bild einfügen fehlgeschlagen: ${String(e)}`);
+        setError(T.imageFailed(errText(e)));
       }
     }
   }
@@ -280,7 +281,7 @@ export default function App() {
   async function newFile(template?: "lined" | "grid") {
     let p;
     try {
-      p = await saveDialog({ defaultPath: "Notizen.pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
+      p = await saveDialog({ defaultPath: T.notesFile, filters: [{ name: "PDF", extensions: ["pdf"] }] });
       if (!p) return;
       // eine offene Datei nie mit einer leeren (Vorlage) überschreiben
       const path = p;
@@ -289,7 +290,7 @@ export default function App() {
       await invoke("new_pdf", { path: p });
       if (template) await applyTemplate(p, template);
     } catch (e) {
-      return setError(`Anlegen fehlgeschlagen: ${String(e)}`);
+      return setError(T.createFailed(errText(e)));
     }
     await openPath(p);
   }
@@ -313,13 +314,13 @@ export default function App() {
       setInits((m) => new Map(m).set(id, { ...toSnap(r.state), restored: true }));
       setState((s) => openTab(hit ? closeTab(s, hit.id) : s, id, r.path));
     } catch (e) {
-      setError(T.recoveryFailed(String(e)));
+      setError(T.recoveryFailed(errText(e)));
     }
   }
 
   function discard(o: Offer) {
     setOffers((l) => l.slice(1));
-    void invoke("recovery_discard", { key: o.key }).catch((e: unknown) => setError(String(e)));
+    void invoke("recovery_discard", { key: o.key }).catch((e: unknown) => setError(errText(e)));
   }
 
   const updateSettings = (s: Settings) => {
@@ -360,7 +361,7 @@ export default function App() {
     void later
       .then(() => invoke("recovery_list"))
       .then((l) => setOffers(z.array(Offer).parse(l ?? [])))
-      .catch((e: unknown) => setError(T.recoveryFailed(String(e))));
+      .catch((e: unknown) => setError(T.recoveryFailed(errText(e))));
     const un = [
       // zweiter Start (Explorer-Doppelklick) bei laufender App → Pfad kommt von dort
       listen<string>("open-path", (e) => void later.then(() => live.current.openPath(e.payload))),

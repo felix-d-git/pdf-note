@@ -1522,7 +1522,7 @@ export function PageView(p: PageProps) {
       {alist.map(({ rect: [x0, y0, x1, y1], page }, n) => page >= 0 && (
         <div key={`l${n}`} className="pointer-events-none absolute border border-dashed border-accent bg-accent/10"
           style={{ left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom }}>
-          <span className="absolute -top-4 left-0 font-mono text-[10px] whitespace-nowrap text-accent">→ S. {page + 1}</span>
+          <span className="absolute -top-4 left-0 font-mono text-[10px] whitespace-nowrap text-accent">→ {T.pageShort(page + 1)}</span>
           <IconBtn data-pedit icon={X} label={T.unlink} onClick={() => p.onUnlink(n)}
             className="pointer-events-auto absolute -top-3 -right-3 grid h-6 w-6 place-items-center text-white [&>svg]:size-4 [&>svg]:rounded-full [&>svg]:bg-accent [&>svg]:p-0.5" />
         </div>
@@ -1549,9 +1549,9 @@ export function PageView(p: PageProps) {
             }}
           >
             <select name="kind" defaultValue="text" className="rounded-xs border border-line bg-transparent">
-              <option value="text">Textfeld</option>
-              <option value="check">Checkbox</option>
-              <option value="combo">Auswahlliste</option>
+              <option value="text">{T.fieldKinds.text}</option>
+              <option value="check">{T.checkbox}</option>
+              <option value="combo">{T.comboList}</option>
             </select>
             <input name="name" required autoFocus placeholder={T.fieldName} className="rounded-xs border border-line bg-transparent p-1" />
             <textarea name="options" rows={3} placeholder={T.fieldOptions} className="resize-y rounded-xs border border-line bg-transparent p-1" />

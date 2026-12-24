@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 // App-Rahmen: Tabs, Öffnen-Fehler, Favoriten, neue Notiz mit Vorlage (Backend und Dokumentansicht sind Attrappen).
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import App from "./App";
+import type { DocApi, DocView } from "./DocView";
 import { T } from "./i18n";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const h = vi.hoisted(() => ({ calls: [] as [string, Record<string, unknown>][], pick: "", fail: {} as Record<string, unknown>, offers: [] as unknown[] }));
+const h = vi.hoisted(() => ({ calls: [] as [string, Record<string, unknown>][], pick: "", fail: {} as Record<string, unknown>, offers: [] as unknown[], answer: "", api: undefined as unknown }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
     h.calls.push([cmd, args]);
@@ -26,8 +27,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ setTitle: async () => {}, onCloseRequested: async () => () => {} }) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ message: async () => "", open: async () => h.pick, save: async () => h.pick }));
-vi.mock("./DocView", async (orig) => ({ ...(await orig<typeof import("./DocView")>()), DocView: () => null }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ message: async () => h.answer, open: async () => h.pick, save: async () => h.pick }));
+vi.mock("./DocView", async (orig) => ({ ...(await orig<typeof import("./DocView")>()), DocView: (p: ComponentProps<typeof DocView>) => {
+  if (h.api) p.apis.set(p.view, h.api as DocApi);
+  return null;
+} }));
 
 /** Angebote für den nächsten Start */
 const OFFERS: unknown[] = [];
@@ -38,6 +42,8 @@ beforeEach(() => {
   localStorage.setItem("pdfnote.tour", "1");
   h.calls.length = 0;
   h.fail = {};
+  h.answer = "";
+  h.api = undefined;
   h.offers = OFFERS.splice(0);
   host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -158,4 +164,41 @@ test("#67 Dialog je Sicherung: Wiederherstellen öffnet zum Originalpfad, Verwer
   expect(h.calls.find(([c]) => c === "recovery_open")?.[1]).toMatchObject({ key: "1-3" });
   expect(all("[role=tab]").map((t) => t.textContent)).toEqual(["a.pdf"]);
   expect(host.querySelector("[role=dialog]")).toBeNull();
+});
+
+test("#68 Schließen mit Änderungen: Abbrechen und gescheitertes Speichern behalten den Tab, Verwerfen schließt", async () => {
+  let saves = 0;
+  h.api = { leave: async () => true, save: async () => { saves++; throw new Error("voll"); }, state: () => undefined };
+  await openFile("C:\\x\\a.pdf");
+  for (const answer of [T.cancel, T.save]) {
+    h.answer = answer;
+    await click(byLabel(`${T.close}: a.pdf`));
+    expect(all("[role=tab]")).toHaveLength(1);
+  }
+  expect(saves).toBe(1);
+  expect(h.calls.filter(([c]) => c === "close_pdf")).toEqual([]);
+  h.answer = T.discard;
+  await click(byLabel(`${T.close}: a.pdf`));
+  expect(all("[role=tab]")).toEqual([]);
+  expect(h.calls.filter(([c]) => c === "close_pdf")).toHaveLength(1);
+});
+
+test("#68 Sitzung wiederherstellen: vorhandene Tabs kommen zurück, fehlende Datei nur als Hinweis", async () => {
+  unmount();
+  const file = (path: string) => ({ path, zoom: 1, left: 0, top: 0, layer: 2, mouse: "lasso", pen: "pen" });
+  localStorage.setItem("pdfnote.session", JSON.stringify({ files: [file("C:\\x\\a.pdf"), file("C:\\x\\weg.pdf")], panes: [0, null], split: false, active: 0, ratio: 0.5 }));
+  h.fail = { "C:\\x\\weg.pdf": "Nicht da (os error 2)" };
+  // Sitzung wird einmal je Programmstart geladen: Modul neu laden
+  vi.resetModules();
+  const Fresh = (await import("./App")).default;
+  const root = createRoot(host = document.body.appendChild(document.createElement("div")));
+  act(() => root.render(<Fresh />));
+  unmount = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  await settle();
+  await settle();
+  expect(all("[role=tab]").map((t) => t.textContent)).toEqual(["a.pdf"]);
+  expect(byLabel(T.missing("weg.pdf"))).not.toBeNull();
 });
