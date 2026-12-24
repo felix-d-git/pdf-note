@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errText } from "./errors";
 import { T } from "./i18n";
 
 /** Windows „Zugriff verweigert“ (Schreibschutz, fehlende Rechte) */
@@ -11,5 +12,5 @@ export function openError(file: string, e: unknown): string {
   if (e instanceof z.ZodError || /mupdf/i.test(s)) return T.openBroken(file);
   if (/\(os error [23]\)/.test(s)) return T.openNotFound(file);
   if (accessDenied(s)) return T.openDenied(file);
-  return T.openFailed(file, s);
+  return T.openFailed(file, errText(e));
 }

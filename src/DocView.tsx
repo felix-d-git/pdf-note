@@ -22,6 +22,7 @@ import { BAR_TOOLS, comboOf, KEYS, keyMap, LAYERS, QUICK, TOOL_LABELS } from "./
 import { LOCK_EVENT, lockedLayers, setLayerLocked } from "./layers";
 import { OPT_TOOLS, ShapeOptions } from "./ShapeOptions";
 import * as ol from "./outline";
+import { errText } from "./errors";
 import type { DocStart } from "./session";
 import { NewFieldZ, PageView, type Proposal, TAG_ICON, Thumb, type Cmd, type Hit, type NewField, type OrigEdit, type ParaMove, type TextEdit, type TextSel } from "./PageView";
 import { afterShape, deviceTools, initTools, loadPalettes, loadSign, nthPen, pickColor, pickTool, SHAPE_TOOLS, storePalettes, storeSign, type Settings, type Sign, type Tool } from "./settings";
@@ -97,7 +98,7 @@ const PAGE_KINDS: [string, LucideIcon, string][] = [["blank", File, T.blank], ["
 export function uniqueNames(fields: [number, NewField][], taken: string[]): [number, NewField][] {
   const used = new Set(taken);
   return fields.map(([page, f]) => {
-    const base = f.name.replaceAll(".", "").trim() || "Feld";
+    const base = f.name.replaceAll(".", "").trim() || T.fieldDefault;
     let name = base;
     for (let i = 2; used.has(name); i++) name = `${base} ${i}`;
     used.add(name);
@@ -114,7 +115,7 @@ const inField = (t: EventTarget | null) => t instanceof HTMLInputElement || t in
 const readUrl = (b: Blob) => new Promise<string>((res, rej) => {
   const r = new FileReader();
   r.onload = () => res(String(r.result));
-  r.onerror = () => rej(r.error ?? new Error("Lesen fehlgeschlagen"));
+  r.onerror = () => rej(r.error ?? new Error(T.readFailed));
   r.readAsDataURL(b);
 });
 /** Bild aus der Zwischenablage → Base64; PNG/JPEG unverändert, andere Formate (GIF, SVG, BMP …) als PNG. */
@@ -340,7 +341,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       if (!force && String(e) === "EXTERN_GEAENDERT") {
         const r = await message(T.extern, { title: "PDF Note", kind: "warning", buttons: { ok: T.saveAnyway, cancel: T.cancel } });
         if (r === T.saveAnyway) return write(true);
-        setError("Nicht gespeichert: Datei extern geändert");
+        setError(T.notSavedExtern);
       } else if (accessDenied(e)) {
         // „Speichern unter“ anbieten; der Stand bleibt ungespeichert, Schließen bricht ab
         setError(undefined);
@@ -348,7 +349,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       } else if (String(e) === "NUR_SPEICHERN_UNTER") {
         openSaveAs();
         setError(T.saveAsOnly);
-      } else setError(`Speichern fehlgeschlagen: ${String(e)}`);
+      } else setError(T.saveFailed(errText(e)));
       throw e;
     }
   }
@@ -359,10 +360,10 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     if (!q) return;
     const fails = q.fails;
     flush();
-    if (mdChanged() && !(await saveMarkdown())) throw new Error("Markdown nicht übernommen");
+    if (mdChanged() && !(await saveMarkdown())) throw new Error(T.mdNotApplied);
     do await run(q, () => write());
     while (q.n || unsaved());
-    if (q.fails !== fails) throw new Error("Eingabe nicht übernommen");
+    if (q.fails !== fails) throw new Error(T.inputNotApplied);
   }
 
   async function leave(): Promise<boolean | null> {
@@ -384,7 +385,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     const { flat, encrypt, pw, pw2 } = saveDlg;
     const bad = encrypt ? pwProblem(pw, pw2) : undefined;
     if (bad) return setSaveDlg({ ...saveDlg, error: bad });
-    const suffix = flat ? "-flach" : encrypt ? "-geschuetzt" : "-kopie";
+    const suffix = flat ? T.suffixFlat : encrypt ? T.suffixEncrypted : T.suffixCopy;
     const target = await saveDialog({ filters: [{ name: "PDF", extensions: ["pdf"] }], defaultPath: path.replace(/\.pdf$/i, "") + suffix + ".pdf" });
     if (!target) return;
     // die offene Datei bleibt unberührt: eingebrannt wären Objekte doppelt, Passwort gilt nur für die neue Datei
@@ -400,7 +401,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       setSaveDlg(undefined);
       setError(undefined);
     } catch (e) {
-      setSaveDlg({ ...saveDlg, error: accessDenied(e) ? T.saveDenied(fileName(target)) : `Speichern unter fehlgeschlagen: ${String(e)}` });
+      const error = String(e) === "ZIEL_OFFEN" ? T.targetOpen : accessDenied(e) ? T.saveDenied(fileName(target)) : T.saveAsFailed(errText(e));
+      setSaveDlg({ ...saveDlg, error });
     }
   }
 
@@ -450,13 +452,13 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         setVersion((v) => v + 1);
         // Original-Objekte nur verschoben/skaliert/gedreht: Indizes bleiben → Auswahl bleibt
         if (!keepSel) clearSel();
-        if (r.warning) setError(r.warning === "UNDO_GEKUERZT" ? T.undoCut : `Hinweis: ${r.warning}`);
+        if (r.warning) setError(r.warning === "UNDO_GEKUERZT" ? T.undoCut : T.hint(errText(r.warning)));
         else if (q.fails === fails) setError(undefined);
         return true;
       } catch (e) {
         if (String(e) === "OCR_ABGEBROCHEN") return cancelled();
         if (op.op === "insertFile" && String(e) === "PASSWORT_NOETIG") return fail(T.insertEncrypted(fileName(String(op.path))));
-        return fail(`Seitenoperation fehlgeschlagen: ${String(e)}`);
+        return fail(T.pageOpFailed(errText(e)));
       }
     });
   }
@@ -485,7 +487,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         setError(undefined);
         setDetected({ v: d.version, list });
       } catch (e) {
-        setError(`${T.detect}: ${String(e)}`);
+        setError(`${T.detect}: ${errText(e)}`);
       }
     });
   };
@@ -541,7 +543,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   // Lesezeichen + Markdown-Quelltext nach jeder Seitenoperation/Undo neu lesen
   useEffect(() => {
     let live = true;
-    invoke("outline", { id }).then((r) => live && setMarks(z.array(ol.Mark).parse(r)), (e: unknown) => live && setError(`Lesezeichen: ${String(e)}`));
+    invoke("outline", { id }).then((r) => live && setMarks(z.array(ol.Mark).parse(r)), (e: unknown) => live && setError(`${T.marks}: ${errText(e)}`));
     return () => void (live = false);
   }, [id, version]);
   useEffect(() => {
@@ -588,7 +590,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         pageClip = true;
         return true;
       } catch (e) {
-        setError(`Kopieren fehlgeschlagen: ${String(e)}`);
+        setError(T.copyFailed(errText(e)));
         return false;
       }
     });
@@ -646,7 +648,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         try {
           await invoke("goto_rev", { id, rev: target.rev });
         } catch (e) {
-          return setError(`Rückgängig nicht möglich: ${String(e)}`);
+          return setError(T.undoFailed(errText(e)));
         }
         const now = peek();
         if (!now) return;
@@ -658,7 +660,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
             return setError(T.undoAborted);
           } catch (e) {
             // Backend bleibt auf dem Zielstand → Verlauf folgt ihm, der Strich liegt unter Wiederholen
-            setError(`Rückgängig: ${String(e)}`);
+            setError(`${T.undo}: ${errText(e)}`);
           }
         } else setError(undefined);
         q.shape++;
@@ -729,7 +731,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       setFind({ q, done: q, hits, at: hits.length ? 0 : -1, v: version });
       if (hits[0]) goTo(hits[0].page, hits[0].rect[1]);
     } catch (e) {
-      setError(`Suche fehlgeschlagen: ${String(e)}`);
+      setError(T.searchFailed(errText(e)));
     }
   }
   function step(d: number) {
@@ -848,12 +850,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   }
 
   async function insertImageFile(at?: [page: number, x: number, y: number]) {
-    const p = await openDialog({ filters: [{ name: "Bild", extensions: ["png", "jpg", "jpeg"] }] });
+    const p = await openDialog({ filters: [{ name: T.imageFilter, extensions: ["png", "jpg", "jpeg"] }] });
     if (typeof p !== "string") return;
     try {
       await insertImage(await invoke<string>("read_image", { path: p }), at);
     } catch (e) {
-      setError(`Bild einfügen fehlgeschlagen: ${String(e)}`);
+      setError(T.imageFailed(errText(e)));
     }
   }
 
@@ -922,7 +924,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         try {
           return await insertImage(await blobToB64(await ci.getType(type)), at);
         } catch (err) {
-          return setError(`Bild einfügen fehlgeschlagen: ${String(err)}`);
+          return setError(T.imageFailed(errText(err)));
         }
       }
       if (!ci.types.includes("text/plain")) continue;
@@ -1086,7 +1088,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       e.preventDefault();
       const file = [...d.files].find((f) => f.type.startsWith("image/"));
       if (file) {
-        return void blobToB64(file).then(insertImage).catch((err: unknown) => setError(`Bild einfügen fehlgeschlagen: ${String(err)}`));
+        return void blobToB64(file).then(insertImage).catch((err: unknown) => setError(T.imageFailed(errText(err))));
       }
       const text = d.getData("text/plain");
       if (clip.items.length && text === clip.text) return paste();
@@ -1355,7 +1357,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
             onClick={() => setMdEdit(openMd(Math.min(current + 1, sizes.length), `# ${T.title}\n\n`, true))} />
           {md !== null && <MenuItem icon={FilePenLine} label={T.markdownEdit} onClick={() => setMdEdit(openMd(current, md, false))} />}
           <MenuItem icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
-          <MenuItem icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), "Bild", ["png", "jpg", "jpeg"])} />
+          <MenuItem icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), T.imageFilter, ["png", "jpg", "jpeg"])} />
           <MenuItem icon={RotateCw} label={T.rotate} keys={KEYS.rotate} onClick={rotate} />
           <MenuItem icon={ScanSearch} label={T.detectPage} onClick={() => detectFields(false)} />
           <MenuItem icon={ScanSearch} label={T.detectAll} onClick={() => detectFields(true)} />
@@ -1649,7 +1651,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         )}
         {mdEdit && (
           <MdEditor
-            title={mdEdit.insert ? `Neue Markdown-Seite nach Seite ${mdEdit.page}` : `Markdown-Seite ${mdEdit.page + 1}`}
+            title={mdEdit.insert ? T.mdPageAfter(mdEdit.page) : T.mdPage(mdEdit.page + 1)}
             source={mdEdit.source}
             onChange={(source) => setMdEdit({ ...mdEdit, source })}
             onApply={() => void saveMarkdown()}
@@ -1727,7 +1729,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
                   const img = items.find((it) => it.id === cid);
                   if (img) invoke<string>("crop_image", { image: img.image, frac: f })
                     .then((b64) => edit((all) => all.map((it) => it.id === cid ? cropItem(it, f, b64) : it)))
-                    .catch((e: unknown) => setError(`Zuschneiden fehlgeschlagen: ${String(e)}`));
+                    .catch((e: unknown) => setError(T.cropFailed(errText(e))));
                 }}
                 onSelect={(page, ids) => {
                   setTextSel(null);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Datenverlust-Regressionen (#64, #84, #87, #89): Speichern, Undo und Auswahl bei laufender Operation bzw. Sperre.
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -276,4 +276,17 @@ test("#60 Einzeln übernehmen behält den Rest; anderer Seitenstand verwirft die
   await tick();
   await answer("form_detect", []);
   expect(host.textContent).toContain(T.noFields);
+});
+
+test("ZIEL_OFFEN: Fehler im „Speichern unter“-Dialog, er bleibt offen, Änderungen bleiben", async () => {
+  vi.mocked(saveDialog).mockResolvedValue("C:\\x\\b.pdf");
+  mount();
+  act(() => page.p.onAdd(stroke(5)));
+  press(T.saveAs);
+  const dlg = () => host.querySelector(`[role="dialog"][aria-label="${T.saveAs}"]`);
+  act(() => [...(dlg()?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.includes(T.chooseTarget))?.click());
+  await tick();
+  await fail("save_pdf", "ZIEL_OFFEN");
+  expect(dlg()?.textContent).toContain(T.targetOpen);
+  expect(await apis.get("1")?.leave()).toBe(true);
 });

@@ -98,6 +98,31 @@ const de = {
   recoveryBusy: (f: string) => `„${f}“ hat im offenen Tab ungespeicherte Änderungen. Die Sicherung bleibt für später erhalten.`,
   recoveryFailed: (why: string) => `Wiederherstellen fehlgeschlagen: ${why}`,
   saveAsOnly: "Original geändert oder nicht mehr da: bitte unter neuem Namen speichern.",
+  // Fehlermeldungen und Standardnamen (#66)
+  imageFailed: (why: string) => `Bild einfügen fehlgeschlagen: ${why}`,
+  createFailed: (why: string) => `Anlegen fehlgeschlagen: ${why}`,
+  saveFailed: (why: string) => `Speichern fehlgeschlagen: ${why}`,
+  saveAsFailed: (why: string) => `Speichern unter fehlgeschlagen: ${why}`,
+  notSavedExtern: "Nicht gespeichert: Datei extern geändert",
+  mdNotApplied: "Markdown nicht übernommen", inputNotApplied: "Eingabe nicht übernommen",
+  pageOpFailed: (why: string) => `Seitenoperation fehlgeschlagen: ${why}`, hint: (why: string) => `Hinweis: ${why}`,
+  copyFailed: (why: string) => `Kopieren fehlgeschlagen: ${why}`,
+  undoFailed: (why: string) => `Rückgängig nicht möglich: ${why}`,
+  searchFailed: (why: string) => `Suche fehlgeschlagen: ${why}`,
+  cropFailed: (why: string) => `Zuschneiden fehlgeschlagen: ${why}`,
+  readFailed: "Lesen fehlgeschlagen",
+  targetOpen: "Die Zieldatei ist in einem anderen Tab geöffnet – anderen Namen wählen oder den Tab zuerst schließen",
+  imageFilter: "Bild", notesFile: "Notizen.pdf", fieldDefault: "Feld", comboList: "Auswahlliste", checkbox: "Checkbox",
+  suffixFlat: "-flach", suffixEncrypted: "-geschuetzt", suffixCopy: "-kopie",
+  mdPage: (n: number) => `Markdown-Seite ${n}`, mdPageAfter: (n: number) => `Neue Markdown-Seite nach Seite ${n}`,
+  mdSyntax: "# Überschrift, - Liste, > Zitat, ``` Code, **fett**, *kursiv*, `Code`, [Link](https://…), | Tabelle |, $Formel$, $$Block$$",
+  pageShort: (n: number) => `S. ${n}`,
+  // Stift-/Maustasten je Gerät (Bit aus `PointerEvent.buttons`)
+  button: "Taste",
+  devices: {
+    pen: { name: "Stift", bits: { 2: "Seitentaste", 4: "zweite Seitentaste", 32: "Radiererende" } as Record<number, string> },
+    mouse: { name: "Maus", bits: { 2: "rechte Taste", 4: "mittlere Taste", 8: "Zurück-Taste", 16: "Vorwärts-Taste" } as Record<number, string> },
+  },
 };
 export type Strings = typeof de;
 
@@ -199,10 +224,35 @@ const en: Strings = {
   recoveryBusy: (f: string) => `"${f}" has unsaved changes in its open tab. The backup is kept for later.`,
   recoveryFailed: (why: string) => `Restore failed: ${why}`,
   saveAsOnly: "Original changed or gone: please save under a new name.",
+  imageFailed: (why: string) => `Could not insert image: ${why}`,
+  createFailed: (why: string) => `Could not create the file: ${why}`,
+  saveFailed: (why: string) => `Save failed: ${why}`,
+  saveAsFailed: (why: string) => `Save as failed: ${why}`,
+  notSavedExtern: "Not saved: the file was changed outside",
+  mdNotApplied: "Markdown not applied", inputNotApplied: "Input not applied",
+  pageOpFailed: (why: string) => `Page operation failed: ${why}`, hint: (why: string) => `Note: ${why}`,
+  copyFailed: (why: string) => `Copy failed: ${why}`,
+  undoFailed: (why: string) => `Undo not possible: ${why}`,
+  searchFailed: (why: string) => `Search failed: ${why}`,
+  cropFailed: (why: string) => `Crop failed: ${why}`,
+  readFailed: "Read failed",
+  targetOpen: "The target file is open in another tab – choose another name or close that tab first",
+  imageFilter: "Image", notesFile: "Notes.pdf", fieldDefault: "Field", comboList: "Drop-down list", checkbox: "Check box",
+  suffixFlat: "-flat", suffixEncrypted: "-encrypted", suffixCopy: "-copy",
+  mdPage: (n: number) => `Markdown page ${n}`, mdPageAfter: (n: number) => `New Markdown page after page ${n}`,
+  mdSyntax: "# Heading, - List, > Quote, ``` Code, **bold**, *italic*, `Code`, [Link](https://…), | Table |, $Formula$, $$Block$$",
+  pageShort: (n: number) => `p. ${n}`,
+  button: "button",
+  devices: {
+    pen: { name: "Pen", bits: { 2: "side button", 4: "second side button", 32: "eraser end" } },
+    mouse: { name: "Mouse", bits: { 2: "right button", 4: "middle button", 8: "back button", 16: "forward button" } },
+  },
 };
 
 export const STRINGS = { de, en };
 export const T: Strings = /^de\b/i.test(globalThis.navigator?.language ?? "") ? de : en;
+// Screenreader wählen die Aussprache danach (#66); die Sprache steht für die ganze Laufzeit fest
+if (typeof document !== "undefined") document.documentElement.lang = T === de ? "de" : "en";
 
 const KEY_WORDS = { Strg: "ctrl", Umschalt: "shift", Entf: "keyDel", Rücktaste: "keyBack", Menütaste: "keyMenu" } as const;
 /** Kürzel aus `KEYS` (deutsch notiert) in der Oberflächensprache */

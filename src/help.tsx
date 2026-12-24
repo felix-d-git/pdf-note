@@ -21,7 +21,7 @@ const DE: Chapter[] = [
     [FolderOpen, "Öffnen (oder PDF ins Fenster ziehen); jede PDF bekommt einen Tab."],
     [Star, "Zuletzt geöffnet (Uhr-Symbol neben „Öffnen“ und im leeren Fenster): die letzten 10 Dateien, Favoriten per Stern oben angeheftet. Gespeichert in den Einstellungen dieses Geräts; Dateien, die nicht mehr da sind, werden ausgeblendet."],
     [NotebookPen, "Neue Notiz-PDF: legt eine leere A4-Seite an."],
-    "Zoom: Prozentfeld in der Leiste anklicken, Zahl tippen, Enter; Strg+0 = Seitenbreite.",
+    "Zoom: Prozentfeld in der Leiste anklicken, Zahl tippen, Enter; Strg+0 = Seitenbreite. Der Pfeil daneben: Seitenbreite oder ganze Seite.",
   ] },
   { id: "layers", icon: Layers, title: "Ebenen 1/2/3", lines: [
     ...LAYERS.map(([l, icon, name]): Line => [icon, `${name} – Taste ${l}`]),
@@ -80,11 +80,11 @@ const DE: Chapter[] = [
   ] },
   { id: "tabs", icon: Columns2, title: "Tabs und Split View", lines: [
     "Tabs per Ziehen umsortieren; Strg+Tab wechselt.",
-    [Columns2, "Split View: zwei Hälften mit eigener Tab-Leiste über alle offenen PDFs – Tab-Klick wählt nur für diese Hälfte, dieselbe PDF geht in beiden; + öffnet in dieser Hälfte. Trennlinie verschieben."],
+    [Columns2, "Split View: zwei Hälften mit eigener Tab-Leiste über alle offenen PDFs – Tab-Klick wählt nur für diese Hälfte, dieselbe PDF geht in beiden; + öffnet in dieser Hälfte. Tab auf eine Hälfte ziehen (mit Strg: in beide). Trennlinie verschieben."],
     "Mittelklick schließt einen Tab; in der Tab-Leiste wählen Pfeiltasten, Pos1 und Ende.",
   ] },
   { id: "pages", icon: Files, title: "Seiten", lines: [
-    [Files, "Seitenleiste: Klick springt zur Seite, Vorschaubilder ziehen sortiert um, Rechtsklick löscht oder dreht. Die Leiste scrollt unabhängig; Knopf „Zur aktuellen Seite“ holt die Miniatur der sichtbaren Seite ins Bild."],
+    [Files, "Seitenleiste: Klick springt zur Seite, Vorschaubilder ziehen sortiert um, Strg/Umschalt wählt mehrere; Rechtsklick: Löschen, Ausschneiden, Kopieren, Einfügen (auch in andere Tabs), Duplizieren, Drehen; Entf löscht. Die Leiste scrollt unabhängig; Knopf „Zur aktuellen Seite“ holt die Miniatur der sichtbaren Seite ins Bild."],
     [FilePlus, "Seite einfügen: leer, liniert, kariert, Punkte, Markdown-Seite, PDF anhängen, Bild als Seite."],
     [Bookmark, "Lesezeichen: auf die aktuelle Seite setzen, ein-/ausrücken, umbenennen."],
     "Das Seiten-Menü der Leiste enthält auch Drehen, Texterkennung und „Markdown bearbeiten“.",
@@ -115,6 +115,7 @@ const DE: Chapter[] = [
     [FileOutput, "Speichern unter (Strg+Umschalt+S): neues Ziel, wahlweise"],
     [Flame, "Einbrennen: Objekte fest in die Seite, Ebenen entfallen."],
     [Lock, "Mit Passwort verschlüsseln (AES-256); ohne Haken entsteht eine unverschlüsselte Kopie."],
+    "Eine Datei, die in einem anderen Tab offen ist, kann nicht Ziel von „Speichern unter“ sein.",
   ] },
   { id: "undo", icon: Undo2, title: "Rückgängig", lines: [
     [Undo2, "Rückgängig (Strg+Z) und"],
@@ -122,6 +123,7 @@ const DE: Chapter[] = [
   ] },
   { id: "session", icon: History, title: "Wiederherstellen beim Start", lines: [
     "Beim Start ist alles wie beim Schließen: Fenster, Ansicht, Seitenleiste, Split View, Tabs, je Dokument Seite, Zoom, Ebene und Werkzeug.",
+    "Ungespeicherte Änderungen werden beim Arbeiten auf diesem Gerät zwischengesichert (nicht neben der PDF). Nach einem Absturz fragt der nächste Start: Wiederherstellen, Später oder Verwerfen. Wurde das Original geändert oder ist es weg, lässt sich der Stand nur unter neuem Namen speichern.",
     "Das bleibt nur auf diesem Gerät, nie in der PDF. Fehlt eine Datei, fällt ihr Tab weg (Hinweis-Symbol oben); verschlüsselte PDFs fragen nach dem Passwort.",
   ] },
   { id: "pen", icon: Hand, title: "Stifttasten und Handballen", lines: [
@@ -139,7 +141,7 @@ const EN: Chapter[] = [
     [FolderOpen, "Open (or drop a PDF onto the window); each PDF gets a tab."],
     [Star, "Recent files (clock icon next to “Open” and in the empty window): the last 10 files, favourites pinned on top with the star. Stored in this device's settings; files that no longer exist are hidden."],
     [NotebookPen, "New note PDF: creates a blank A4 page."],
-    "Zoom: click the percent field in the toolbar, type a number, Enter; Ctrl+0 = fit width.",
+    "Zoom: click the percent field in the toolbar, type a number, Enter; Ctrl+0 = fit width. The arrow next to it: fit width or whole page.",
   ] },
   { id: "layers", icon: Layers, title: "Layers 1/2/3", lines: [
     ...LAYERS.map(([l, icon, name]): Line => [icon, `${name} – key ${l}`]),
@@ -198,7 +200,7 @@ const EN: Chapter[] = [
   ] },
   { id: "tabs", icon: Columns2, title: "Tabs and Split View", lines: [
     "Drag tabs to reorder; Ctrl+Tab switches.",
-    [Columns2, "Split View: two PDFs side by side. Drag a tab onto a half; with Ctrl the same PDF in both halves. Move the divider."],
+    [Columns2, "Split View: two halves, each with its own tab bar over all open PDFs – clicking a tab picks it for that half only, the same PDF can be in both; + opens into that half. Drag a tab onto a half (with Ctrl: both). Move the divider."],
     "Middle-click closes a tab; in the tab bar the arrow keys, Home and End select.",
   ] },
   { id: "pages", icon: Files, title: "Pages", lines: [
@@ -233,6 +235,7 @@ const EN: Chapter[] = [
     [FileOutput, "Save as (Ctrl+Shift+S): new target, optionally"],
     [Flame, "Flatten: objects burned into the page, layers dropped."],
     [Lock, "Encrypt with password (AES-256); unchecked gives an unencrypted copy."],
+    "A file that is open in another tab cannot be the “Save as” target.",
   ] },
   { id: "undo", icon: Undo2, title: "Undo", lines: [
     [Undo2, "Undo (Ctrl+Z) and"],
@@ -240,6 +243,7 @@ const EN: Chapter[] = [
   ] },
   { id: "session", icon: History, title: "Restore on start", lines: [
     "On start everything is as you closed it: window, view, sidebar, Split View, tabs, and per document page, zoom, layer and tool.",
+    "Unsaved changes are backed up on this device while you work (not next to the PDF). After a crash the next start asks: Restore, Later or Discard. If the original has changed or is gone, the restored version can only be saved under a new name.",
     "This stays on this device only, never in the PDF. A missing file drops its tab (hint icon at the top); encrypted PDFs ask for the password.",
   ] },
   { id: "pen", icon: Hand, title: "Pen buttons and palm rejection", lines: [
