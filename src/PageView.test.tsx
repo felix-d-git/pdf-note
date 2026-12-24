@@ -446,6 +446,13 @@ test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), 
   fire(page, "pointerup", 140, 120, 0);
   const form = host.querySelector("form") as HTMLFormElement;
   // Optionen-Feld nur beim Auswahltyp
+  // Strg+S erreicht die Speichern-Tastatur auch bei offenem Fenster, andere Kürzel bleiben darin
+  const seen: string[] = [];
+  const on = (e: KeyboardEvent) => void seen.push(e.key);
+  window.addEventListener("keydown", on);
+  for (const key of ["z", "s"]) act(() => void form.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
+  window.removeEventListener("keydown", on);
+  expect(seen).toEqual(["s"]);
   const kind = form.querySelector("[name=kind]") as HTMLSelectElement;
   const pickKind = (v: string) => act(() => {
     kind.value = v;

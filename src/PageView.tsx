@@ -1504,7 +1504,7 @@ export function PageView(p: PageProps) {
         const set = (patch: Partial<NewField>) => p.onProposal?.(id, { ...f, ...patch });
         return (
           <div key={`s${id}`} data-pedit onKeyDown={(e) => {
-            e.stopPropagation();
+            if (comboOf(e) !== KEYS.save) e.stopPropagation();
             if (e.key === "Escape") setSelP(undefined);
           }}>
             <button type="button" data-proposal aria-label={T.proposal(f.name)} title={f.name} aria-expanded={selP === id}
@@ -1575,7 +1575,7 @@ export function PageView(p: PageProps) {
               submitField(e.currentTarget);
             }}
             onKeyDown={(e) => {
-              e.stopPropagation(); // Werkzeug-Kürzel gehören dem Formular
+              if (comboOf(e) !== KEYS.save) e.stopPropagation(); // Werkzeug-Kürzel gehören dem Formular
               if (e.key === "Escape") setNewf(undefined);
             }}
           >
