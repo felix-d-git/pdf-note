@@ -101,3 +101,19 @@ test("Öffnen-Fehler: verständlich mit Dateiname, kein Zod-JSON; 0 Seiten → k
     expect(toast()).toContain(want);
   }
 });
+
+test("Leeres Fenster hat Öffnen und Neu; Zuletzt-Liste nennt den Ordner", async () => {
+  expect(all("button").some((b) => b.textContent === T.open)).toBe(true);
+  expect(all("summary").some((b) => b.textContent === T.newShort)).toBe(true);
+  await openFile("C:\\ordner\\a.pdf");
+  await click(byLabel(T.recent));
+  expect(host.querySelector("ul")?.textContent).toContain("C:\\ordner");
+});
+
+test("Neue Notiz-PDF mit Vorlage: Vorlagenseite statt der leeren, gespeichert, dann geöffnet", async () => {
+  h.pick = "C:\\x\\n.pdf";
+  await click(all("[data-close]").find((b) => b.textContent === T.squared) as HTMLElement);
+  expect(h.calls.map(([c]) => c).filter((c) => c !== "existing" && c !== "startup_path"))
+    .toEqual(["new_pdf", "open_pdf", "page_op", "page_op", "save_pdf", "close_pdf", "open_pdf"]);
+  expect(h.calls.find(([c]) => c === "page_op")?.[1].op).toMatchObject({ op: "blank", at: 0, template: "grid" });
+});

@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowLeftRight, CircleHelp, Columns2, FileWarning, FolderOpen, History, Keyboard, Monitor, Moon, NotebookPen, Plus, Settings as Gear, Star, Sun, X } from "lucide-react";
+import { ArrowLeftRight, CircleHelp, Columns2, File, FileWarning, FolderOpen, Grid3x3, History, Keyboard, Monitor, Moon, NotebookPen, Plus, Settings as Gear, Star, Sun, TextAlignJustify, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dropDoc } from "./docstore";
 import { DocView, PageState, toSnap, type DocApi, type Snap } from "./DocView";
@@ -18,7 +18,7 @@ import {
   activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
 } from "./tabs";
 import { Tour, tourSeen } from "./tour";
-import { BTN as btn, Dialog, FIELD, IconBtn, NumField, on, pwProblem, Toast, useEscape, useFit, useOutside } from "./ui";
+import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, NumField, on, pwProblem, Toast, useEscape, useFit, useOutside } from "./ui";
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** Sitzung einmal je Programmstart wiederherstellen (StrictMode führt Effekte doppelt aus); Öffnen wartet darauf */
@@ -256,13 +256,27 @@ export default function App() {
     if (typeof p === "string") await openPath(p);
   }
 
-  /** Neue Notiz-PDF (eine leere A4-Seite) anlegen und öffnen. */
-  async function newFile() {
+  /** Vorlage auf die leere Seite: Vorlagenseite davor einfügen (vorhandene Seitenoperation), leere löschen, speichern. */
+  async function applyTemplate(path: string, template: string) {
+    const id = nextId.current++;
+    await invoke("open_pdf", { id, path, password: null });
+    try {
+      await invoke("page_op", { id, op: { op: "blank", at: 0, width: 595, height: 842, template } });
+      await invoke("page_op", { id, op: { op: "delete", index: 1 } });
+      await invoke("save_pdf", { id, items: [], target: null, flat: false, force: false, password: null });
+    } finally {
+      void invoke("close_pdf", { id });
+    }
+  }
+
+  /** Neue Notiz-PDF (eine A4-Seite, `template` wie beim Seiteneinfügen) anlegen und öffnen. */
+  async function newFile(template?: "lined" | "grid") {
     let p;
     try {
       p = await saveDialog({ defaultPath: "Notizen.pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
       if (!p) return;
       await invoke("new_pdf", { path: p });
+      if (template) await applyTemplate(p, template);
     } catch (e) {
       return setError(`Anlegen fehlgeschlagen: ${String(e)}`);
     }
@@ -436,6 +450,14 @@ export default function App() {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) setRatio(ratioAt(e));
   };
 
+  const newMenu = (text?: string) => (
+    <Menu icon={NotebookPen} label={T.newFile} text={text}>
+      <MenuItem icon={File} label={T.blank} onClick={() => void newFile()} />
+      <MenuItem icon={TextAlignJustify} label={T.lined} onClick={() => void newFile("lined")} />
+      <MenuItem icon={Grid3x3} label={T.squared} onClick={() => void newFile("grid")} />
+    </Menu>
+  );
+
   const paneOf = (id: number): Pane | undefined =>
     panes[0] === id ? 0 : state.split && panes[1] === id ? 1 : undefined;
   const paneStyle = (p: Pane) => ({ order: p * 2, flex: `${state.split ? `var(--r${p === 0 ? "" : "2"})` : 1} 1 0` });
@@ -519,7 +541,7 @@ export default function App() {
     <div ref={root} className="flex h-full flex-col" style={{ "--r": ratio, "--r2": 1 - ratio } as React.CSSProperties}>
       <Toast msg={error} onClose={closeError} className="fixed" />
       <header className="relative flex items-center gap-1 border-b border-line bg-sunken px-2 py-1">
-        <IconBtn icon={NotebookPen} label={T.newFile} onClick={() => void newFile()} />
+        {newMenu()}
         <IconBtn icon={FolderOpen} label={T.open} keys={KEYS.open} onClick={() => void pickFile()} />
         <IconBtn icon={History} label={T.recent} className={btn + on(showRecent)} aria-pressed={showRecent} onClick={() => setShowRecent((s) => !s)} />
         {state.split ? <div className="flex-1" /> : tabBar()}
@@ -612,6 +634,10 @@ export default function App() {
                 <br />
                 <span className="text-sm text-ink-3">{T.emptyHint}</span>
               </p>
+              <div className="flex justify-center gap-2">
+                <IconBtn icon={FolderOpen} label={T.open} keys={KEYS.open} text className={btn + " border border-line px-3"} onClick={() => void pickFile()} />
+                {newMenu(T.newShort)}
+              </div>
               <RecentList r={recent} onFav={(p) => setRecent((x) => toggleFav(x, p))} onOpen={(p) => void openPath(p)} />
             </div>
           </div>
@@ -671,8 +697,9 @@ function RecentList({ r, onOpen, onFav }: { r: Recent; onOpen: (p: string) => vo
         return (
           <li key={p} className="flex items-center gap-1">
             <IconBtn icon={Star} label={fav ? T.unfav : T.fav} aria-pressed={fav} className={btn + (fav ? " text-accent! [&_svg]:fill-current" : "")} onClick={() => onFav(p)} />
-            <button type="button" title={p} className="min-w-0 flex-1 truncate rounded-xs px-2 py-1 text-left text-ink hover:bg-sunken" onClick={() => onOpen(p)}>
-              {fileName(p)}
+            <button type="button" title={p} className="min-w-0 flex-1 rounded-xs px-2 py-1 text-left text-ink hover:bg-sunken" onClick={() => onOpen(p)}>
+              <span className="block truncate">{fileName(p)}</span>
+              <span className="block truncate text-xs text-ink-3">{p.slice(0, -fileName(p).length - 1)}</span>
             </button>
           </li>
         );

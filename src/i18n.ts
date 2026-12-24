@@ -62,7 +62,7 @@ const de = {
     ["Hilfe", "F1 oder ? öffnet die Hilfe mit allen Tasten. Dort kannst du diese Tour jederzeit neu starten."],
   ] as [string, string][],
   // Start und Tabs
-  openDocs: "Offene Dokumente",
+  openDocs: "Offene Dokumente", newShort: "Neu",
   openBroken: (f: string) => `„${f}" ist beschädigt oder keine PDF.`,
   openNotFound: (f: string) => `„${f}" wurde nicht gefunden.`,
   openDenied: (f: string) => `Zugriff auf „${f}" verweigert.`,
@@ -133,7 +133,7 @@ const en: Strings = {
     ["Help", "F1 or ? opens the help with every key. You can restart this tour from there at any time."],
   ],
   // Start und Tabs
-  openDocs: "Open documents",
+  openDocs: "Open documents", newShort: "New",
   openBroken: (f: string) => `"${f}" is damaged or not a PDF.`,
   openNotFound: (f: string) => `"${f}" was not found.`,
   openDenied: (f: string) => `Access to "${f}" was denied.`,

@@ -141,7 +141,7 @@ export function useOutside(open: boolean, inside: (t: Element) => boolean, close
 }
 
 /** Aufklappmenü hinter einem Symbol; Klick auf einen Eintrag mit `data-close` schließt es. */
-export function Menu({ icon: I, label, keys, panel = "min-w-44 p-1", children }: { icon: LucideIcon; label: string; keys?: string; panel?: string; children: ReactNode }) {
+export function Menu({ icon: I, label, keys, text, panel = "min-w-44 p-1", children }: { icon: LucideIcon; label: string; keys?: string; text?: string; panel?: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   useOutside(open, (t) => !!ref.current?.contains(t), () => ref.current?.removeAttribute("open"));
@@ -161,6 +161,7 @@ export function Menu({ icon: I, label, keys, panel = "min-w-44 p-1", children }:
     >
       <summary className={BTN + " list-none cursor-pointer"} title={tip(label, keys)} aria-label={label}>
         <I size={16} aria-hidden />
+        {text}
       </summary>
       <div ref={pop} className={`absolute left-0 top-full z-20 mt-1 flex flex-col gap-1 rounded-xs border border-line bg-surface text-sm shadow-lg ${panel}`}>
         {children}
