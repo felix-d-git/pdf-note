@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Datenverlust-Regressionen (#64, #84, #87, #89): Speichern, Undo und Auswahl bei laufender Operation bzw. Sperre.
-import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { message, open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -307,4 +307,53 @@ test("#101 OCR zeigt die Seite x/y; fremde Dokumente und unbrauchbare Daten zäh
   await answer("page_op", state(1));
   expect(host.textContent).not.toContain(T.ocrRunning);
   expect(unlisten).toHaveBeenCalled();
+});
+
+test("#68 Rückgängig/Wiederholen: Backend-Stand zieht mit; schlägt das fehl, bleibt der Stand", async () => {
+  mount();
+  act(() => page.p.onAdd(stroke(5)));
+  act(() => page.p.onSpace(10, 20));
+  await tick();
+  await answer("page_op", state(1));
+  key("z", true);
+  await tick();
+  await fail("goto_rev", "kaputt");
+  expect(host.textContent).toContain(T.undoFailed("kaputt"));
+  key("z", true);
+  await tick();
+  await answer("goto_rev", null);
+  expect(sent("goto_rev").at(-1)?.args.rev).toBe(0);
+  key("y", true);
+  await tick();
+  await answer("goto_rev", null);
+  expect(sent("goto_rev").at(-1)?.args.rev).toBe(1);
+  expect(page.p.items).toHaveLength(1);
+});
+
+test("#68 extern geänderte Datei: Abbrechen speichert nicht, „Trotzdem speichern“ erzwingt", async () => {
+  vi.mocked(message).mockResolvedValueOnce(T.cancel).mockResolvedValueOnce(T.saveAnyway);
+  mount();
+  act(() => page.p.onAdd(stroke(5)));
+  const first = apis.get("1")?.save().catch(() => "abgebrochen");
+  await tick();
+  await fail("save_pdf", "EXTERN_GEAENDERT");
+  expect(await first).toBe("abgebrochen");
+  expect(host.textContent).toContain(T.notSavedExtern);
+  const second = apis.get("1")?.save();
+  await tick();
+  await fail("save_pdf", "EXTERN_GEAENDERT");
+  expect(sent("save_pdf").at(-1)?.args.force).toBe(true);
+  await answer("save_pdf", null);
+  await second;
+  expect(await apis.get("1")?.leave()).toBe(false);
+});
+
+test("#68 fehlgeschlagene Seitenoperation: Meldung, Objekte und Stand bleiben", async () => {
+  mount([stroke(5)]);
+  act(() => page.p.onSpace(10, 20));
+  await tick();
+  await fail("page_op", "kaputt");
+  expect(host.textContent).toContain(T.pageOpFailed("kaputt"));
+  expect(page.p.items).toHaveLength(1);
+  expect(await apis.get("1")?.leave()).toBe(false);
 });
