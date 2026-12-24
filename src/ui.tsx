@@ -177,7 +177,7 @@ export const pwProblem = (pw: string, repeat = pw) =>
   !pw || pw.includes("\0") || new TextEncoder().encode(pw).length > 127 ? T.pwRule : pw !== repeat ? T.pwMismatch : undefined;
 
 /** Modaler Dialog: Enter = `onOk`, Esc = `onCancel`; Tasten erreichen die Fenster-Kürzel nicht (kein Strg+W darunter). */
-export function Dialog({ title, ok, onOk, onCancel, children, wide }: { title: string; ok: string; onOk: () => void; onCancel: () => void; children: ReactNode; wide?: boolean }) {
+export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.cancel }: { title: string; ok: string; onOk: () => void; onCancel: () => void; children: ReactNode; wide?: boolean; cancel?: string }) {
   const ref = useRef<HTMLFormElement>(null);
   // Auslöser vor dem ersten Rendern merken (autoFocus im Inhalt kommt vor den Effekten)
   const [back] = useState(() => document.activeElement);
@@ -213,7 +213,7 @@ export function Dialog({ title, ok, onOk, onCancel, children, wide }: { title: s
         <div className="font-semibold">{title}</div>
         {children}
         <div className="flex justify-end gap-2">
-          <IconBtn icon={X} label={T.cancel} keys="Esc" text onClick={onCancel} />
+          <IconBtn icon={X} label={cancel} keys="Esc" text onClick={onCancel} />
           <IconBtn type="submit" icon={Check} label={ok} keys="Enter" text className={BTN + on(true)} />
         </div>
       </form>

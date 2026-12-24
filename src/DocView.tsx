@@ -53,6 +53,8 @@ export interface Snap {
   items: Item[]; rev: number; sizes: [number, number][];
   /** Original beim Öffnen passwortgeschützt (nur das Merkmal, nie das Passwort) */
   encrypted?: boolean;
+  /** aus der Zwischensicherung (#67): gilt von Anfang an als ungespeichert */
+  restored?: boolean;
 }
 interface History { list: Snap[]; at: number }
 interface DocState { hist: History; saved: Snap; version: number; q: Queue }
@@ -133,7 +135,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   onDirty: (id: number, dirty: boolean) => void; onFocus: () => void;
 }) {
   // Undo, Speicherstand, Seitenstand und Warteschlange teilt sich jede Ansicht dieses Dokuments (gleiche PDF in beiden Hälften)
-  const [doc, setDoc] = useDoc(id, (): DocState => ({ hist: { list: [init], at: 0 }, saved: init, version: 0, q: newQueue() }));
+  const [doc, setDoc] = useDoc(id, (): DocState => ({ hist: { list: [init], at: 0 }, saved: init.restored ? { ...init } : init, version: 0, q: newQueue() }));
   const { hist, saved, version } = doc;
   const setHist = (f: (h: History) => History) => setDoc((d) => ({ ...d, hist: f(d.hist) }));
   const setSaved = (s: Snap) => setDoc((d) => ({ ...d, saved: s }));
@@ -313,6 +315,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         const r = await message(T.extern, { title: "PDF Note", kind: "warning", buttons: { ok: T.saveAnyway, cancel: T.cancel } });
         if (r === T.saveAnyway) return write(true);
         setError("Nicht gespeichert: Datei extern geändert");
+      } else if (String(e) === "NUR_SPEICHERN_UNTER") {
+        openSaveAs();
+        setError(T.saveAsOnly);
       } else setError(`Speichern fehlgeschlagen: ${String(e)}`);
       throw e;
     }
@@ -357,9 +362,11 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     flush();
     if (mdChanged() && !(await saveMarkdown())) return;
     try {
-      await run(q, () => invoke("save_pdf", {
-        id, items: inkOrder(top(peek()?.hist ?? hist).items).map(toData), target, flat, force: false, password: encrypt ? pw : null,
-      }));
+      await run(q, async () => {
+        const s = top(peek()?.hist ?? hist);
+        // `true`: wiederhergestellt ohne passendes Original, die Kopie ist der gespeicherte Stand
+        if (await invoke("save_pdf", { id, items: inkOrder(s.items).map(toData), target, flat, force: false, password: encrypt ? pw : null }) === true) setSaved(s);
+      });
       setSaveDlg(undefined);
       setError(undefined);
     } catch (e) {

@@ -8,7 +8,7 @@ import { T } from "./i18n";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const h = vi.hoisted(() => ({ calls: [] as [string, Record<string, unknown>][], pick: "", fail: {} as Record<string, unknown> }));
+const h = vi.hoisted(() => ({ calls: [] as [string, Record<string, unknown>][], pick: "", fail: {} as Record<string, unknown>, offers: [] as unknown[] }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
     h.calls.push([cmd, args]);
@@ -17,6 +17,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       if (p in h.fail) throw h.fail[p];
       return { sizes: p.includes("leer") ? [] : [[595, 842]], rev: 0, inserted: 0, items: [] };
     }
+    if (cmd === "recovery_list") return h.offers;
+    if (cmd === "recovery_open") return { path: "C:\\x\\a.pdf", state: { sizes: [[595, 842]], rev: 0, inserted: 0, items: [] } };
     if (cmd === "existing") return (args.paths as string[]).map(() => true);
     return null;
   },
@@ -27,6 +29,8 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ setTitle: 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ message: async () => "", open: async () => h.pick, save: async () => h.pick }));
 vi.mock("./DocView", async (orig) => ({ ...(await orig<typeof import("./DocView")>()), DocView: () => null }));
 
+/** Angebote für den nächsten Start */
+const OFFERS: unknown[] = [];
 let host: HTMLElement;
 let unmount = () => {};
 beforeEach(() => {
@@ -34,6 +38,7 @@ beforeEach(() => {
   localStorage.setItem("pdfnote.tour", "1");
   h.calls.length = 0;
   h.fail = {};
+  h.offers = OFFERS.splice(0);
   host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   act(() => root.render(<App />));
@@ -113,7 +118,7 @@ test("Leeres Fenster hat Öffnen und Neu; Zuletzt-Liste nennt den Ordner", async
 test("Neue Notiz-PDF mit Vorlage: Vorlagenseite statt der leeren, gespeichert, dann geöffnet", async () => {
   h.pick = "C:\\x\\n.pdf";
   await click(all("[data-close]").find((b) => b.textContent === T.squared) as HTMLElement);
-  expect(h.calls.map(([c]) => c).filter((c) => c !== "existing" && c !== "startup_path"))
+  expect(h.calls.map(([c]) => c).filter((c) => !["existing", "startup_path", "recovery_list"].includes(c)))
     .toEqual(["new_pdf", "open_pdf", "page_op", "page_op", "save_pdf", "close_pdf", "open_pdf"]);
   expect(h.calls.find(([c]) => c === "page_op")?.[1].op).toMatchObject({ op: "blank", at: 0, template: "grid" });
 });
@@ -126,4 +131,31 @@ test("„Neu“ auf den Pfad eines offenen Tabs: abgelehnt, bevor new_pdf läuft
   }
   expect(h.calls.filter(([c]) => c === "new_pdf")).toEqual([]);
   expect(host.querySelector("[role=status]")?.textContent).toContain(T.newOverOpen("A.pdf"));
+});
+
+test("#67 Dialog je Sicherung: Wiederherstellen öffnet zum Originalpfad, Verwerfen löscht, Später tut nichts", async () => {
+  unmount();
+  const offer = (key: string, state: string) => ({ key, path: "C:\\x\\a.pdf", time: 1, state });
+  OFFERS.push(offer("1-1", "changed"), offer("1-2", "ok"), offer("1-3", "ok"));
+  h.offers = OFFERS.splice(0);
+  // Liste wird beim Start einmal geholt: Modul neu laden
+  vi.resetModules();
+  const Fresh = (await import("./App")).default;
+  const root = createRoot(host = document.body.appendChild(document.createElement("div")));
+  act(() => root.render(<Fresh />));
+  unmount = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  await settle();
+  await settle();
+  const button = (l: string) => all("[role=dialog] button").find((b) => b.textContent?.startsWith(l)) as HTMLElement;
+  expect(host.querySelector("[role=dialog]")?.textContent).toContain(T.recoveryChanged);
+  await click(button(T.later));
+  await click(button(T.discard));
+  expect(h.calls.filter(([c]) => c.startsWith("recovery_") && c !== "recovery_list")).toEqual([["recovery_discard", { key: "1-2" }]]);
+  await click(button(T.restore));
+  expect(h.calls.find(([c]) => c === "recovery_open")?.[1]).toMatchObject({ key: "1-3" });
+  expect(all("[role=tab]").map((t) => t.textContent)).toEqual(["a.pdf"]);
+  expect(host.querySelector("[role=dialog]")).toBeNull();
 });

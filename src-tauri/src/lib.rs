@@ -4,12 +4,14 @@ pub mod notebook;
 pub mod ocr;
 pub mod orig;
 pub mod pdf;
+pub mod recovery;
 pub mod text;
 
 use mupdf::pdf::PdfDocument;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use tauri::ipc::Response;
 
@@ -29,7 +31,20 @@ pub struct Open {
     /// Undo-Stände fielen weg (`cut`) und das wurde schon gemeldet (`told`).
     cut: bool,
     told: bool,
+    /// Zwischensicherung (#67) dieses Dokuments, falls eine auf der Platte liegt
+    backup: Option<PathBuf>,
+    /// Zählt Speichern/Verwerfen: eine gerade entstehende Sicherung ist danach überholt
+    saves: u64,
+    /// verschlüsselt (auch nur Besitzerpasswort) oder mit Passwort gespeichert → nie zwischensichern
+    secret: bool,
+    /// wiederhergestellt, Original extern geändert oder weg → nur „Speichern unter“
+    detached: bool,
 }
+
+/// Fehlertext: das Frontend öffnet „Speichern unter“.
+pub const SAVE_AS_ONLY: &str = "NUR_SPEICHERN_UNTER";
+/// Die Seiten-Zwischenablage stammt aus einem geschützten Dokument.
+static CLIP_SECRET: AtomicBool = AtomicBool::new(false);
 
 /// Hinweiscode: ältere Undo-Stände wurden wegen der Speichergrenze verworfen (einmal je Dokument).
 pub const UNDO_CUT: &str = "UNDO_GEKUERZT";
@@ -70,11 +85,12 @@ impl Open {
         let stamp = file_stamp(&path);
         let (doc, locked) = pdf::open_with(&path, password.as_deref())?;
         let password = password.filter(|_| locked);
+        let secret = locked || encrypted(&doc);
         // Rest eines abgebrochenen Speicherns (Absturz/Kill) wegräumen: keine Zusatzdatei neben der PDF
         let _ = std::fs::remove_file(pdf::tmp_path(&path));
         let n = doc.page_count().map_err(|e| e.to_string())?;
         let items = pdf::take_own(&doc, 0..n).map_err(|e| e.to_string())?;
-        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password, edits: 0, cut: false, told: false };
+        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password, edits: 0, cut: false, told: false, backup: None, saves: 0, secret, detached: false };
         let sizes = open.sizes()?;
         Ok((open, PageState { sizes, rev: 0, inserted: 0, items, warning: None }))
     }
@@ -88,6 +104,9 @@ impl Open {
         // Passwort nur für eine neue Datei: die offene bleibt unberührt
         if (flat || password.is_some()) && own {
             return Err("Einbrennen/Passwort nicht über die offene Datei speichern".into());
+        }
+        if own && self.detached {
+            return Err(SAVE_AS_ONLY.into());
         }
         if own && !force && file_stamp(&self.path) != self.stamp {
             return Err(EXTERN_CHANGED.into());
@@ -107,10 +126,32 @@ impl Open {
         if own {
             self.stamp = file_stamp(&self.path);
         }
+        self.secret |= password.is_some();
+        // wiederhergestellt ohne Original: eine vollständige Kopie zählt als Speichern
+        if own || password.is_some() || (self.detached && !flat) {
+            self.drop_backup();
+        }
         Ok(())
     }
 
+    fn drop_backup(&mut self) {
+        self.saves += 1;
+        if let Some(f) = self.backup.take() {
+            recovery::remove(&f);
+        }
+    }
+
     pub fn page_op(&mut self, op: &pdf::PageOp) -> Result<PageState, String> {
+        // Seiten aus geschützten Quellen dürfen nicht über ein anderes Dokument in die Sicherung geraten
+        let secret = match op {
+            pdf::PageOp::Paste { .. } => CLIP_SECRET.load(Ordering::Relaxed),
+            pdf::PageOp::InsertFile { path, .. } => pdf::open_with(path, None).is_ok_and(|(d, _)| encrypted(&d)),
+            _ => false,
+        };
+        if secret {
+            self.secret = true;
+            self.drop_backup();
+        }
         self.apply(|d| pdf::page_op(d, op))
     }
 
@@ -161,6 +202,11 @@ impl Open {
     pub fn sizes(&self) -> Result<Vec<[f32; 2]>, String> {
         pdf::page_sizes(&self.doc).map_err(|e| e.to_string())
     }
+}
+
+/// Verschlüsselt, auch wenn nur ein Besitzerpasswort gesetzt ist (öffnet ohne Abfrage).
+fn encrypted(d: &PdfDocument) -> bool {
+    !matches!(d.trailer().and_then(|t| t.get_dict("Encrypt")), Ok(None))
 }
 
 #[derive(serde::Serialize)]
@@ -237,7 +283,10 @@ async fn open_pdf(w: tauri::State<'_, Worker>, id: u32, path: PathBuf, password:
 #[tauri::command]
 async fn close_pdf(w: tauri::State<'_, Worker>, id: u32) -> Result<(), String> {
     w.run(move |d| {
-        d.remove(&id);
+        // Schließen erst nach Speichern oder Verwerfen → Sicherung weg
+        if let Some(mut o) = d.remove(&id) {
+            o.drop_backup();
+        }
         Ok(())
     })
     .await
@@ -272,8 +321,118 @@ async fn save_pdf(
     flat: bool,
     force: bool,
     password: Option<String>,
-) -> Result<(), String> {
-    w.run(move |d| doc(d, id)?.save(&items, target.as_deref(), flat, force, password.as_deref())).await
+) -> Result<bool, String> {
+    w.run(move |d| {
+        let o = doc(d, id)?;
+        o.save(&items, target.as_deref(), flat, force, password.as_deref())?;
+        // `true`: die Kopie gilt als gespeicherter Stand (wiederhergestellt ohne Original)
+        Ok(o.detached && target.is_some() && !flat)
+    })
+    .await
+}
+
+/// Zwischensicherung: nur der Schnappschuss und das Umbenennen laufen im Worker, Aufbauen und Schreiben daneben.
+async fn backup(w: &Worker, dir: PathBuf, id: u32, items: Vec<pdf::Item>) -> Result<(), String> {
+    let snap = w
+        .run(move |d| {
+            let o = doc(d, id)?;
+            if o.secret {
+                return Ok(None);
+            }
+            let bytes = match o.snaps.get(o.rev).and_then(Option::as_ref) {
+                Some(b) => b.clone(),
+                None => pdf::to_bytes(&o.doc)?,
+            };
+            Ok(Some((bytes, o.saves, recovery::Meta { path: o.path.clone(), time: recovery::now(), stamp: o.stamp })))
+        })
+        .await?;
+    let Some((bytes, saves, meta)) = snap else { return Ok(()) };
+    let file = recovery::file(&dir, &recovery::key_for(id))?;
+    let f = file.clone();
+    let part = blocking(move || recovery::write_part(&f, &bytes, &items)).await?;
+    w.run(move |d| match d.get_mut(&id) {
+        // inzwischen nicht gespeichert, geschlossen oder geschützt geworden
+        Some(o) if o.saves == saves && !o.secret => {
+            recovery::commit(&part, &file, &meta)?;
+            if let Some(old) = o.backup.replace(file.clone()).filter(|old| *old != file) {
+                recovery::remove(&old);
+            }
+            Ok(())
+        }
+        _ => {
+            let _ = std::fs::remove_file(part);
+            Ok(())
+        }
+    })
+    .await
+}
+
+/// Sicherung als Dokument `id` öffnen; gearbeitet und gespeichert wird zum Originalpfad.
+fn restore(d: &mut Docs, dir: &Path, id: u32, key: &str) -> Result<Restored, String> {
+    let file = recovery::file(dir, key)?;
+    let meta = recovery::meta(&file)?;
+    let (mut open, state) = Open::open(file.clone(), None)?;
+    open.detached = meta.stamp.is_none() || file_stamp(&meta.path) != meta.stamp;
+    open.path = meta.path.clone();
+    open.stamp = meta.stamp;
+    open.backup = Some(file);
+    d.insert(id, open);
+    Ok(Restored { path: meta.path, state })
+}
+
+#[derive(serde::Serialize)]
+struct Restored {
+    path: PathBuf,
+    state: PageState,
+}
+
+struct RecoveryDir(PathBuf);
+
+#[tauri::command]
+async fn recovery_write(w: tauri::State<'_, Worker>, dir: tauri::State<'_, RecoveryDir>, id: u32, items: Vec<pdf::Item>) -> Result<(), String> {
+    backup(&w, dir.0.clone(), id, items).await
+}
+
+/// Stand wieder wie gespeichert (Undo) → Sicherung weg.
+#[tauri::command]
+async fn recovery_drop(w: tauri::State<'_, Worker>, id: u32) -> Result<(), String> {
+    w.run(move |d| {
+        doc(d, id)?.drop_backup();
+        Ok(())
+    })
+    .await
+}
+
+/// Reguläres Beenden (alles gespeichert oder verworfen): Sicherungen der offenen Dokumente löschen.
+#[tauri::command]
+async fn recovery_drop_open(w: tauri::State<'_, Worker>) -> Result<(), String> {
+    w.run(|d| {
+        d.values_mut().for_each(Open::drop_backup);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recovery_list(dir: tauri::State<'_, RecoveryDir>) -> Result<Vec<recovery::Offer>, String> {
+    let dir = dir.0.clone();
+    blocking(move || Ok(recovery::list(&dir))).await
+}
+
+#[tauri::command]
+async fn recovery_open(w: tauri::State<'_, Worker>, dir: tauri::State<'_, RecoveryDir>, id: u32, key: String) -> Result<Restored, String> {
+    let dir = dir.0.clone();
+    w.run(move |d| restore(d, &dir, id, &key)).await
+}
+
+#[tauri::command]
+async fn recovery_discard(dir: tauri::State<'_, RecoveryDir>, key: String) -> Result<(), String> {
+    let file = recovery::file(&dir.0, &key)?;
+    blocking(move || {
+        recovery::remove(&file);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -335,7 +494,13 @@ fn cancel_ocr(c: tauri::State<'_, OcrCancel>, id: u32) {
 /// Seiten (0-basiert) samt Objekten in die app-interne Seiten-Zwischenablage; Einfügen = `page_op` `paste`.
 #[tauri::command]
 async fn copy_pages(w: tauri::State<'_, Worker>, id: u32, pages: Vec<i32>, items: Vec<pdf::Item>) -> Result<(), String> {
-    w.run(move |d| pdf::copy_pages(&doc(d, id)?.doc, &pages, &items)).await
+    w.run(move |d| {
+        let o = doc(d, id)?;
+        pdf::copy_pages(&o.doc, &pages, &items)?;
+        CLIP_SECRET.store(o.secret, Ordering::Relaxed);
+        Ok(())
+    })
+    .await
 }
 
 /// Boxen der wählbaren Original-Objekte einer Seite.
@@ -454,6 +619,8 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             let _ = ocr::TESSDATA.set(app.path().resource_dir()?.join("tessdata"));
+            // lokal (nicht Roaming, nicht neben der PDF)
+            app.manage(RecoveryDir(app.path().app_local_data_dir()?.join("recovery")));
             std::thread::spawn(|| ocr::cleanup(&std::env::temp_dir()));
             // Fenster startet versteckt und zeigt sich nach dem ersten Bild mit der gewählten Ansicht (kein Aufblitzen);
             // Rückfall, falls die Oberfläche nicht lädt
@@ -466,7 +633,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing])
+        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing, recovery_write, recovery_drop, recovery_drop_open, recovery_list, recovery_open, recovery_discard])
         .run(tauri::generate_context!())
         .expect("Tauri-Start fehlgeschlagen");
 }
@@ -587,5 +754,136 @@ mod tests {
         for p in [plain, enc, dec] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    fn pdf_at(path: &Path) -> PdfDocument {
+        let mut d = PdfDocument::new();
+        d.new_page(mupdf::Size::A4).unwrap();
+        pdf::save_atomic(&d, path, pdf::Crypt::Keep).unwrap();
+        d
+    }
+
+    fn item() -> pdf::Item {
+        serde_json::from_str(r#"{"page":0,"kind":"ink","color":[0,0,0],"opacity":1,"size":2,"width":2,"points":[[10,10,0.5],[90,90,0.5]]}"#).unwrap()
+    }
+
+    /// #67: schreiben → (nächster Lauf) auflisten → wiederherstellen → speichern löscht; Original bleibt bis dahin unberührt.
+    #[test]
+    fn zwischensicherung() {
+        let dir = std::env::temp_dir().join(format!("pdf-note-unit-recovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let orig = dir.join("orig.doc");
+        pdf_at(&orig);
+        let before = std::fs::read(&orig).unwrap();
+        let store = dir.join("store");
+        let w = Worker::start();
+        tauri::async_runtime::block_on(async {
+            let p = orig.clone();
+            w.run(move |d| {
+                d.insert(1, Open::open(p, None)?.0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            backup(&w, store.clone(), 1, vec![item()]).await.unwrap();
+        });
+        assert_eq!(std::fs::read(&orig).unwrap(), before);
+        assert!(recovery::list(&store).is_empty(), "laufende Instanz ist kein Absturz");
+        // „Absturz“: unter fremder Laufkennung ablegen
+        let own = recovery::file(&store, &recovery::key_for(1)).unwrap();
+        let old = recovery::file(&store, "1-2-3").unwrap();
+        std::fs::rename(&own, &old).unwrap();
+        std::fs::rename(own.with_extension("json"), old.with_extension("json")).unwrap();
+        assert_eq!(std::fs::read_dir(&store).unwrap().count(), 2, "keine Reste");
+        let offer = &recovery::list(&store)[0];
+        assert_eq!((offer.key.as_str(), offer.state, offer.path.as_deref()), ("1-2-3", "ok", Some(orig.as_path())));
+
+        let mut docs = Docs::new();
+        let r = restore(&mut docs, &store, 5, "1-2-3").unwrap();
+        assert_eq!((r.path.as_path(), r.state.items.len()), (orig.as_path(), 1));
+        let o = doc(&mut docs, 5).unwrap();
+        assert!(!o.detached && old.exists());
+        o.save(&r.state.items, None, false, false, None).unwrap();
+        assert!(!old.exists() && !old.with_extension("json").exists());
+        assert_ne!(std::fs::read(&orig).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zwischensicherung_extern_geaendert_oder_kaputt() {
+        let dir = std::env::temp_dir().join(format!("pdf-note-unit-recovery-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let orig = dir.join("orig.doc");
+        let mut d = pdf_at(&orig);
+        let file = recovery::file(&dir, "1-2-3").unwrap();
+        let part = recovery::write_part(&file, &pdf::to_bytes(&d).unwrap(), &[item()]).unwrap();
+        let meta = recovery::Meta { path: orig.clone(), time: 1, stamp: file_stamp(&orig) };
+        recovery::commit(&part, &file, &meta).unwrap();
+        d.new_page(mupdf::Size::A4).unwrap();
+        pdf::save_atomic(&d, &orig, pdf::Crypt::Keep).unwrap();
+        assert_eq!(recovery::list(&dir)[0].state, "changed");
+
+        let mut docs = Docs::new();
+        let r = restore(&mut docs, &dir, 1, "1-2-3").unwrap();
+        let o = doc(&mut docs, 1).unwrap();
+        assert_eq!(o.save(&r.state.items, None, false, true, None), Err(SAVE_AS_ONLY.into()), "auch nicht erzwungen");
+        o.save(&r.state.items, Some(&dir.join("kopie.doc")), false, false, None).unwrap();
+        assert!(!file.exists(), "Kopie gespeichert → Sicherung weg");
+        std::fs::remove_file(&orig).unwrap();
+
+        std::fs::write(&file, b"kein PDF").unwrap();
+        std::fs::write(file.with_extension("json"), b"{kaputt").unwrap();
+        assert_eq!(recovery::list(&dir)[0].state, "broken");
+        assert!(restore(&mut docs, &dir, 2, "1-2-3").is_err() && file.exists(), "nicht still gelöscht");
+        std::fs::write(file.with_extension("json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+        assert_eq!(recovery::list(&dir)[0].state, "missing");
+        assert!(restore(&mut docs, &dir, 2, "1-2-3").is_err() && file.exists());
+        for bad in ["", "../x", "1-2.pdf", "a"] {
+            assert!(recovery::file(&dir, bad).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verschluesselt_nie_zwischengesichert() {
+        let dir = std::env::temp_dir().join(format!("pdf-note-unit-recovery-pw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (user, owner, plain) = (dir.join("user.doc"), dir.join("owner.doc"), dir.join("plain.doc"));
+        let d = pdf_at(&plain);
+        pdf::save_atomic(&d, &user, pdf::Crypt::Aes256("geheim")).unwrap();
+        // nur Besitzerpasswort: öffnet ohne Abfrage
+        let mut opts = mupdf::pdf::PdfWriteOptions::default();
+        opts.set_encryption(mupdf::pdf::Encryption::Aes256).set_owner_password("chef");
+        let mut buf = Vec::new();
+        d.write_to_with_options(&mut buf, opts).unwrap();
+        std::fs::write(&owner, buf).unwrap();
+        let store = dir.join("store");
+        let w = Worker::start();
+        tauri::async_runtime::block_on(async {
+            let (u, o, p) = (user.clone(), owner.clone(), plain.clone());
+            w.run(move |d| {
+                d.insert(1, Open::open(u, Some("geheim".into()))?.0);
+                d.insert(2, Open::open(o, None)?.0);
+                d.insert(3, Open::open(p, None)?.0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            for id in [1, 2] {
+                backup(&w, store.clone(), id, vec![item()]).await.unwrap();
+            }
+            assert!(!store.exists());
+            backup(&w, store.clone(), 3, vec![item()]).await.unwrap();
+            assert!(recovery::file(&store, &recovery::key_for(3)).unwrap().exists());
+            // mit Passwort gespeichert → vorhandene Sicherung weg, keine neue
+            let copy = dir.join("copy.doc");
+            w.run(move |d| doc(d, 3)?.save(&[], Some(&copy), false, false, Some("pw"))).await.unwrap();
+            backup(&w, store.clone(), 3, vec![item()]).await.unwrap();
+            assert_eq!(std::fs::read_dir(&store).unwrap().count(), 0);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

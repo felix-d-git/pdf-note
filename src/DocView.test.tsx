@@ -10,10 +10,10 @@ import type { Item } from "./ink";
 import type { PageView } from "./PageView";
 import { DEFAULT_SETTINGS } from "./settings";
 
-type Call = { cmd: string; args: Record<string, unknown>; done: (v: unknown) => void };
+type Call = { cmd: string; args: Record<string, unknown>; done: (v: unknown) => void; fail: (e: unknown) => void };
 const calls = vi.hoisted(() => [] as Call[]);
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args: Record<string, unknown>) => new Promise((done) => calls.push({ cmd, args, done })),
+  invoke: (cmd: string, args: Record<string, unknown>) => new Promise((done, fail) => calls.push({ cmd, args, done, fail })),
 }));
 const page = vi.hoisted(() => ({} as { p: ComponentProps<typeof PageView> }));
 vi.mock("./PageView", async (orig) => ({
@@ -169,4 +169,18 @@ test("#77 geschütztes Original: Verschlüsseln vorbelegt, Passwort leer, Abscha
   expect(host.textContent).not.toContain(T.plainCopy);
   act(() => lock().click());
   expect(host.textContent).toContain(T.plainCopy);
+});
+
+test("#67 wiederhergestellter Stand ist ungespeichert; Speichern bei geändertem Original führt zu „Speichern unter“", async () => {
+  root = createRoot(host);
+  const init: Snap = { items: [stroke(1)], rev: 0, sizes: [[600, 800]], restored: true };
+  act(() => root.render(<DocView id={1} view="1" path="a.pdf" init={init} visible active marked={false} settings={DEFAULT_SETTINGS} style={{}}
+    apis={apis} sideOpen={false} onSide={() => {}} onDirty={() => {}} onFocus={() => {}} />));
+  const p = apis.get("1")?.save().catch(() => "abgebrochen");
+  await tick();
+  const c = sent("save_pdf").at(-1);
+  act(() => c?.fail("NUR_SPEICHERN_UNTER"));
+  expect(await p).toBe("abgebrochen");
+  await tick();
+  expect(host.querySelector("[role=dialog]")?.getAttribute("aria-label")).toBe(T.saveAs);
 });
