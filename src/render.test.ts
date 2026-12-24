@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { COARSE, evict, pageKey, plan, pngBytes, thumbKey, type Entry, type View } from "./render";
+import { describe, expect, it, vi } from "vitest";
+import { _test, COARSE, DEFAULT_LIMITS, evict, HIDDEN_MS, pageKey, plan, pngBytes, setLimits, setView, thumbKey, type Entry, type View } from "./render";
 
 const L = { near: 25, far: 5, mb: 1024 };
 const sizes = Array.from({ length: 300 }, () => [595, 842] as [number, number]);
@@ -73,5 +73,43 @@ describe("render evict", () => {
     v.setUint32(16, 100);
     v.setUint32(20, 50);
     expect(pngBytes(b)).toBe(20000);
+  });
+});
+
+describe("render Speicher", () => {
+  it("Grenze eingehalten; versteckter Tab gibt nach HIDDEN_MS frei, sichtbare Seite bleibt; Schließen gibt alles frei", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const gone: string[] = [];
+    URL.createObjectURL = () => `blob:${n++}`;
+    URL.revokeObjectURL = (u) => void gone.push(u);
+    // 1000 × 1000 px = 4 MB dekodiert
+    const png = new ArrayBuffer(24), d = new DataView(png);
+    d.setUint32(16, 1000);
+    d.setUint32(20, 1000);
+    _test.setRender(() => Promise.resolve(png));
+    const settle = () => vi.advanceTimersByTimeAsync(0);
+    const pages = () => [..._test.entries.keys()].filter((k) => /^1:\d/.test(k)).sort();
+    const bytes = () => [..._test.entries.values()].reduce((s, e) => s + e.bytes, 0);
+
+    // Grenze 40 MB: Umgebung wird nur bis dorthin gerendert
+    setLimits({ near: 50, far: 2, mb: 40 });
+    setView("a", view({ sizes: sizes.slice(0, 101), center: 50 }));
+    await settle();
+    expect(bytes()).toBeLessThanOrEqual(40 * 2 ** 20 + 4e6);
+
+    setLimits(DEFAULT_LIMITS);
+    setView("a", view({ center: 50, shown: false }));
+    await settle();
+    await vi.advanceTimersByTimeAsync(HIDDEN_MS - 1);
+    expect(pages()).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(pages()).toEqual(["1:49", "1:50", "1:51"]);
+
+    setView("a", null);
+    await settle();
+    expect(_test.entries.size).toBe(0);
+    expect(gone).toHaveLength(n);
+    vi.useRealTimers();
   });
 });
