@@ -10,6 +10,8 @@ Die PDF verlässt den Rechner nicht. Die App öffnet keine Netzwerkverbindung �
 
 Geschrieben wird nur die PDF, die der Nutzer speichert, und die App-Einstellungen in `%APPDATA%`. Keine Sidecar-, Index-, Cache- oder Sperrdateien neben der PDF.
 
+Ausnahme im App-Datenordner (`recovery`): Zwischensicherung ungespeicherter Änderungen, beim Speichern/Schließen gelöscht, nie für verschlüsselte PDFs.
+
 → **Spricht das eine Adresse an, die mir nicht gehört? Legt das eine Datei an, die nicht die PDF ist?**
 
 ## 2. Sicher – die PDF ist fremde Eingabe
