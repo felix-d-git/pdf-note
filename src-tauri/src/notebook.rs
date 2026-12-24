@@ -5,6 +5,7 @@ use crate::text::{hex, substitute, Fonts};
 use mupdf::pdf::{PdfDocument, PdfObject};
 use mupdf::{Error, Size};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Marked-Content-Tag für festen Seiteninhalt (Vorlage, Markdown-Satz): nicht als Original-Objekt wählbar.
@@ -925,20 +926,65 @@ pub struct Mark {
 }
 
 pub fn outline(doc: &PdfDocument) -> Result<Vec<Mark>, String> {
-    fn walk(o: &[mupdf::Outline], level: u32, out: &mut Vec<Mark>) {
-        for e in o {
-            let page = e.dest.as_ref().map_or(-1, |d| d.loc.page_number as i32);
-            out.push(Mark { title: e.title.clone(), page, level });
-            walk(&e.down, level + 1, out);
-        }
-    }
+    Ok(nodes(doc).map_err(err)?.into_iter().map(|(m, _)| m).collect())
+}
+
+/// Tiefste Ebene; noch tiefere Einträge erscheinen auf dieser Ebene.
+const MAX_LEVEL: u32 = 20;
+/// Liegt über der Schreibgrenze (5000): eine übergroße Gliederung wird beim Ändern abgelehnt statt abgeschnitten.
+const MAX_WALK: usize = 20_000;
+
+/// Gliederung samt Knoten-Objekten in Dokumentreihenfolge. Selbst gelaufen statt `doc.outlines()`: MuPDF
+/// steigt dort unbegrenzt rekursiv ab (Stacküberlauf bei kaputten/bösartigen Dateien). Hier eigener Stapel,
+/// jedes Objekt nur einmal (Zyklen).
+fn nodes(doc: &PdfDocument) -> Result<Vec<(Mark, PdfObject)>, Error> {
     let mut out = Vec::new();
-    walk(&doc.outlines().map_err(err)?, 0, &mut out);
+    let Some(root) = doc.catalog()?.get_dict("Outlines")? else { return Ok(out) };
+    let count = doc.page_count()?;
+    let mut stack: Vec<(PdfObject, u32)> = root.get_dict("First")?.map(|o| (o, 0)).into_iter().collect();
+    let mut seen = HashSet::new();
+    while let Some((o, level)) = stack.pop() {
+        if out.len() >= MAX_WALK || (o.is_indirect()? && !seen.insert(o.as_indirect()?)) || !o.is_dict()? {
+            continue;
+        }
+        // Reihenfolge: erst Kinder, dann Geschwister
+        if let Some(n) = o.get_dict("Next")? {
+            stack.push((n, level));
+        }
+        if let Some(c) = o.get_dict("First")? {
+            stack.push((c, (level + 1).min(MAX_LEVEL)));
+        }
+        let title = o.get_dict("Title")?.and_then(|t| t.as_string().ok()).unwrap_or_default();
+        let page = dest_page(doc, &o).ok().flatten().filter(|p| (0..count).contains(p)).unwrap_or(-1);
+        out.push((Mark { title, page, level }, o));
+    }
     Ok(out)
 }
 
-/// `/Outlines` komplett neu aufbauen (leer → entfernen).
-// ponytail: Einträge mit externem Link (URI) verlieren beim Neuschreiben ihre Aktion; erst nötig, wenn jemand das nutzt
+/// Zielseite eines Eintrags: `/Dest` oder GoTo-Aktion, als Array oder benanntes Ziel.
+fn dest_page(doc: &PdfDocument, node: &PdfObject) -> Result<Option<i32>, Error> {
+    let dest = match node.get_dict("Dest")? {
+        Some(d) => Some(d),
+        None => match node.get_dict("A")? {
+            Some(a) if a.get_dict("S")?.is_some_and(|s| s.as_name().is_ok_and(|s| s == b"GoTo")) => a.get_dict("D")?,
+            _ => None,
+        },
+    };
+    let Some(d) = dest else { return Ok(None) };
+    if d.is_name()? || d.is_string()? {
+        let name = if d.is_name()? { d.as_name()? } else { d.as_string()?.into_bytes() };
+        let uri: String = name.iter().map(|b| format!("%{b:02X}")).collect();
+        return Ok(doc.resolve_link(&format!("#nameddest={uri}"))?.map(|l| l.loc.page_number as i32));
+    }
+    if !d.is_array()? {
+        return Ok(None);
+    }
+    let Some(p) = d.get_array(0)? else { return Ok(None) };
+    Ok(Some(if p.is_int()? { p.as_int()? } else { doc.lookup_page_number(&p)? }))
+}
+
+/// `/Outlines` neu verketten (leer → entfernen). Vorhandene Einträge werden wiederverwendet: Ziel (Art,
+/// Position, Name), Aktion/URI, Farbe, Stil und Auf-/Zu-Zustand bleiben, solange die Seite gleich bleibt.
 pub fn set_outline(doc: &mut PdfDocument, marks: &[Mark]) -> Result<(), String> {
     let count = doc.page_count().map_err(err)?;
     if marks.len() > 5000 {
@@ -946,7 +992,7 @@ pub fn set_outline(doc: &mut PdfDocument, marks: &[Mark]) -> Result<(), String> 
     }
     let mut prev: i64 = -1;
     for m in marks {
-        let ok = i64::from(m.level) <= prev + 1 && m.level <= 20 && m.title.chars().count() <= 500 && !m.title.contains('\0') && (-1..count).contains(&m.page);
+        let ok = i64::from(m.level) <= prev + 1 && m.level <= MAX_LEVEL && m.title.chars().count() <= 500 && !m.title.contains('\0') && (-1..count).contains(&m.page);
         if !ok {
             return Err(format!("ungültiges Lesezeichen: {}", m.title));
         }
@@ -956,36 +1002,75 @@ pub fn set_outline(doc: &mut PdfDocument, marks: &[Mark]) -> Result<(), String> 
     if marks.is_empty() {
         return cat.dict_delete("Outlines").map_err(err);
     }
+    // Zuordnung neu → alt ohne IDs: erst unverändert, dann verschoben, umbenannt, neues Ziel
+    // ponytail: quadratisch, bei ≤ 5000 Einträgen unmerklich
+    let old = nodes(doc).map_err(err)?;
+    let mut used = vec![false; old.len()];
+    let mut pick: Vec<Option<usize>> = vec![None; marks.len()];
+    let rules: [fn(&Mark, &Mark) -> bool; 4] =
+        [|a, b| a == b, |a, b| a.title == b.title && a.page == b.page, |a, b| a.page == b.page, |a, b| a.title == b.title];
+    for same in rules {
+        for (i, m) in marks.iter().enumerate() {
+            if pick[i].is_none()
+                && let Some(j) = (0..old.len()).find(|&j| !used[j] && same(&old[j].0, m))
+            {
+                pick[i] = Some(j);
+                used[j] = true;
+            }
+        }
+    }
     let mut root = doc.add_object(&doc.new_dict().map_err(err)?).map_err(err)?;
     root.dict_put("Type", doc.new_name("Outlines").map_err(err)?).map_err(err)?;
     let mut nodes: Vec<PdfObject> = Vec::new();
+    let mut open: Vec<bool> = Vec::new();
     let mut parent: Vec<Option<usize>> = Vec::new();
     let mut path: Vec<usize> = Vec::new();
     for (i, m) in marks.iter().enumerate() {
-        let mut n = doc.add_object(&doc.new_dict().map_err(err)?).map_err(err)?;
-        n.dict_put("Title", doc.new_string(&m.title).map_err(err)?).map_err(err)?;
-        if m.page >= 0 {
-            let mut dest = doc.new_array().map_err(err)?;
-            dest.array_push(doc.find_page(m.page).map_err(err)?).map_err(err)?;
-            dest.array_push(doc.new_name("Fit").map_err(err)?).map_err(err)?;
-            n.dict_put("Dest", dest).map_err(err)?;
+        let was = pick[i].map(|j| &old[j]);
+        let mut n = match was {
+            Some((_, o)) if o.is_indirect().map_err(err)? => o.clone(),
+            Some((_, o)) => doc.add_object(o).map_err(err)?,
+            None => doc.add_object(&doc.new_dict().map_err(err)?).map_err(err)?,
+        };
+        open.push(n.get_dict("Count").map_err(err)?.and_then(|c| c.as_int().ok()).is_none_or(|c| c >= 0));
+        for k in ["First", "Last", "Next", "Prev", "Parent", "Count"] {
+            n.dict_delete(k).map_err(err)?;
+        }
+        if was.is_none_or(|(w, _)| w.title != m.title) {
+            n.dict_put("Title", doc.new_string(&m.title).map_err(err)?).map_err(err)?;
+        }
+        if was.is_none_or(|(w, _)| w.page != m.page) {
+            n.dict_delete("Dest").map_err(err)?;
+            n.dict_delete("A").map_err(err)?;
+            if m.page >= 0 {
+                let mut dest = doc.new_array().map_err(err)?;
+                dest.array_push(doc.find_page(m.page).map_err(err)?).map_err(err)?;
+                dest.array_push(doc.new_name("Fit").map_err(err)?).map_err(err)?;
+                n.dict_put("Dest", dest).map_err(err)?;
+            }
         }
         path.truncate(m.level as usize);
         parent.push(path.last().copied());
         path.push(i);
         nodes.push(n);
     }
-    // Nachkommen je Knoten (rückwärts aufsummiert) → positives /Count = aufgeklappt
+    // sichtbare Nachkommen je Knoten (rückwärts aufsummiert); /Count negativ = zugeklappt
     let mut desc = vec![0i32; marks.len()];
+    let mut total = 0;
     for i in (0..marks.len()).rev() {
-        if let Some(p) = parent[i] {
-            desc[p] += 1 + desc[i];
+        let visible = 1 + if open[i] { desc[i] } else { 0 };
+        match parent[i] {
+            Some(p) => desc[p] += visible,
+            None => total += visible,
         }
     }
-    let group = |p: Option<usize>| (0..marks.len()).filter(|&i| parent[i] == p).collect::<Vec<_>>();
-    for p in std::iter::once(None).chain((0..marks.len()).map(Some)) {
-        let kids = group(p);
+    let mut kids_of: Vec<Vec<usize>> = vec![Vec::new(); marks.len() + 1];
+    for (i, p) in parent.iter().enumerate() {
+        kids_of[p.map_or(0, |p| p + 1)].push(i);
+    }
+    for (slot, kids) in kids_of.iter().enumerate() {
         let (Some(&first), Some(&last)) = (kids.first(), kids.last()) else { continue };
+        let p = slot.checked_sub(1);
         let mut up = match p {
             Some(i) => nodes[i].clone(),
             None => root.clone(),
@@ -993,8 +1078,9 @@ pub fn set_outline(doc: &mut PdfDocument, marks: &[Mark]) -> Result<(), String> 
         up.dict_put("First", nodes[first].clone()).map_err(err)?;
         up.dict_put("Last", nodes[last].clone()).map_err(err)?;
         let c = match p {
-            Some(i) => desc[i],
-            None => marks.len() as i32,
+            Some(i) if open[i] => desc[i],
+            Some(i) => -desc[i],
+            None => total,
         };
         up.dict_put("Count", doc.new_int(c).map_err(err)?).map_err(err)?;
         for (j, &k) in kids.iter().enumerate() {
@@ -1211,6 +1297,83 @@ mod tests {
         assert_eq!(outline(&d).unwrap(), marks, "Fehler lässt Gliederung unverändert");
         set_outline(&mut d, &[]).unwrap();
         assert!(outline(&reopen(&d)).unwrap().is_empty());
+    }
+
+    /// Umbenennen lässt Ziel, URI, benanntes Ziel, Farbe, Stil und Zu-Zustand der anderen (und des umbenannten) Eintrags stehen.
+    #[test]
+    fn lesezeichen_behalten_ziele_und_stil() {
+        let mut d = doc(3);
+        let m = |t: &str, page, level| Mark { title: t.into(), page, level };
+        set_outline(&mut d, &[m("Web", -1, 0), m("Genau", 1, 0), m("Name", 2, 0), m("Kind", 2, 1), m("Alt", 0, 0)]).unwrap();
+        let mut n: Vec<PdfObject> = nodes(&d).unwrap().into_iter().map(|(_, o)| o).collect();
+        let mut a = d.new_dict().unwrap();
+        a.dict_put("S", d.new_name("URI").unwrap()).unwrap();
+        a.dict_put("URI", d.new_string("https://example.org/x").unwrap()).unwrap();
+        n[0].dict_put("A", a).unwrap();
+        let mut xyz = d.new_array().unwrap();
+        xyz.array_push(d.find_page(1).unwrap()).unwrap();
+        xyz.array_push(d.new_name("XYZ").unwrap()).unwrap();
+        for v in [10, 500, 2] {
+            xyz.array_push(d.new_int(v).unwrap()).unwrap();
+        }
+        n[1].dict_put("Dest", xyz).unwrap();
+        let mut red = d.new_array().unwrap();
+        for v in [1.0, 0.0, 0.0] {
+            red.array_push(d.new_real(v).unwrap()).unwrap();
+        }
+        n[1].dict_put("C", red).unwrap();
+        n[1].dict_put("F", d.new_int(3).unwrap()).unwrap();
+        // benanntes Ziel über /Dests im Katalog
+        let mut named = d.new_array().unwrap();
+        named.array_push(d.find_page(2).unwrap()).unwrap();
+        named.array_push(d.new_name("Fit").unwrap()).unwrap();
+        let mut dests = d.new_dict().unwrap();
+        dests.dict_put("kap", named).unwrap();
+        d.catalog().unwrap().dict_put("Dests", dests).unwrap();
+        n[2].dict_put("Dest", d.new_name("kap").unwrap()).unwrap();
+        n[2].dict_put("Count", d.new_int(-1).unwrap()).unwrap();
+
+        let mut d = reopen(&d);
+        let mut marks = outline(&d).unwrap();
+        assert_eq!(marks.iter().map(|m| m.page).collect::<Vec<_>>(), [-1, 1, 2, 2, 0]);
+        marks[4].title = "Neu".into();
+        marks[1].title = "Genauer".into();
+        set_outline(&mut d, &marks).unwrap();
+        let d = reopen(&d);
+        assert_eq!(outline(&d).unwrap(), marks);
+        let n: Vec<PdfObject> = nodes(&d).unwrap().into_iter().map(|(_, o)| o).collect();
+        let get = |i: usize, k: &str| n[i].get_dict(k).unwrap().unwrap();
+        assert_eq!(get(0, "A").get_dict("URI").unwrap().unwrap().as_string().unwrap(), "https://example.org/x");
+        assert_eq!(get(1, "Dest").get_array(1).unwrap().unwrap().as_name().unwrap(), b"XYZ");
+        assert_eq!(get(1, "Dest").get_array(3).unwrap().unwrap().as_int().unwrap(), 500);
+        assert_eq!(get(1, "C").len().unwrap(), 3);
+        assert_eq!(get(1, "F").as_int().unwrap(), 3);
+        assert_eq!(get(2, "Dest").as_name().unwrap(), b"kap");
+        assert_eq!(get(2, "Count").as_int().unwrap(), -1);
+    }
+
+    /// Zyklus und extreme Tiefe: kein Endloslauf, kein Stacküberlauf, Ebene gedeckelt.
+    #[test]
+    fn lesezeichen_tief_und_zyklisch() {
+        let mut d = doc(1);
+        let mut root = d.add_object(&d.new_dict().unwrap()).unwrap();
+        let mut up = root.clone();
+        let mut first = None;
+        for _ in 0..3000 {
+            let n = d.add_object(&d.new_dict().unwrap()).unwrap();
+            up.dict_put("First", n.clone()).unwrap();
+            first.get_or_insert_with(|| n.clone());
+            up = n;
+        }
+        up.dict_put("First", first.clone().unwrap()).unwrap();
+        up.dict_put("Next", first.unwrap()).unwrap();
+        d.catalog().unwrap().dict_put("Outlines", root.clone()).unwrap();
+        let marks = outline(&d).unwrap();
+        assert_eq!(marks.len(), 3000);
+        assert_eq!(marks.iter().map(|m| m.level).max(), Some(MAX_LEVEL));
+        set_outline(&mut d, &marks).unwrap();
+        assert_eq!(outline(&d).unwrap().len(), 3000);
+        root.dict_delete("First").unwrap();
     }
 
     #[test]

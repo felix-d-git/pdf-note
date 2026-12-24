@@ -7,9 +7,10 @@ pub mod pdf;
 pub mod text;
 
 use mupdf::pdf::PdfDocument;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use tauri::ipc::Response;
 
 /// Eine offene PDF (ein Tab). Mehrere leben nebeneinander im Worker-Thread, jede mit eigenem Undo-Stand.
@@ -23,7 +24,16 @@ pub struct Open {
     stamp: Option<FileStamp>,
     /// Öffnen-Passwort der Datei: nur im RAM, Strg+S verschlüsselt damit wieder (nie gespeichert/geloggt).
     password: Option<String>,
+    /// Zählt jede Änderung am Arbeitsdokument (Operation, Undo/Redo): OCR verwirft sonst veraltete Ergebnisse.
+    edits: u64,
+    /// Undo-Stände fielen weg (`cut`) und das wurde schon gemeldet (`told`).
+    cut: bool,
+    told: bool,
 }
+
+/// Hinweiscode: ältere Undo-Stände wurden wegen der Speichergrenze verworfen (einmal je Dokument).
+pub const UNDO_CUT: &str = "UNDO_GEKUERZT";
+pub const OCR_CANCELLED: &str = "OCR_ABGEBROCHEN";
 
 type FileStamp = (std::time::SystemTime, u64);
 
@@ -38,6 +48,22 @@ pub const EXTERN_CHANGED: &str = "EXTERN_GEAENDERT";
 /// ponytail: ganze PDF je Seitenoperation im RAM; Deltas erst, wenn große PDFs das sprengen
 const SNAP_LIMIT: usize = 256 << 20;
 
+/// Älteste Stände über der Grenze verwerfen; der vorige (`rev - 1`) und der aktuelle bleiben immer.
+fn trim(snaps: &mut [Option<Vec<u8>>], rev: usize, limit: usize) -> bool {
+    let mut total: usize = snaps.iter().flatten().map(Vec::len).sum();
+    let mut cut = false;
+    for s in snaps.iter_mut().take(rev.saturating_sub(1)) {
+        if total <= limit {
+            break;
+        }
+        if let Some(b) = s.take() {
+            total -= b.len();
+            cut = true;
+        }
+    }
+    cut
+}
+
 impl Open {
     /// Öffnen: eigene Annotationen werden zu bearbeitbaren Objekten, fremde bleiben im Seitenbild.
     pub fn open(path: PathBuf, password: Option<String>) -> Result<(Self, PageState), String> {
@@ -48,7 +74,7 @@ impl Open {
         let _ = std::fs::remove_file(pdf::tmp_path(&path));
         let n = doc.page_count().map_err(|e| e.to_string())?;
         let items = pdf::take_own(&doc, 0..n).map_err(|e| e.to_string())?;
-        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password };
+        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password, edits: 0, cut: false, told: false };
         let sizes = open.sizes()?;
         Ok((open, PageState { sizes, rev: 0, inserted: 0, items, warning: None }))
     }
@@ -72,7 +98,12 @@ impl Open {
             (false, _, Some(pw)) => pdf::Crypt::Aes256(pw),
             (false, _, None) => pdf::Crypt::None,
         };
-        pdf::save(&self.doc, items, target.unwrap_or(&self.path), flat, crypt)?;
+        let dest = target.unwrap_or(&self.path);
+        // `pdf::save` arbeitet auf einer Kopie: nach einer Panik bleibt höchstens die Temp-Datei → weg damit
+        catch_unwind(AssertUnwindSafe(|| pdf::save(&self.doc, items, dest, flat, crypt))).unwrap_or_else(|_| {
+            let _ = std::fs::remove_file(pdf::tmp_path(dest));
+            Err("Interner Fehler beim Speichern".into())
+        })?;
         if own {
             self.stamp = file_stamp(&self.path);
         }
@@ -80,20 +111,22 @@ impl Open {
     }
 
     pub fn page_op(&mut self, op: &pdf::PageOp) -> Result<PageState, String> {
+        self.apply(|d| pdf::page_op(d, op))
+    }
+
+    /// Eine Änderung = ein Undo-Stand. Bei Fehler oder Panik kann das Dokument halb geändert sein
+    /// → Stand von vorher zurückholen.
+    fn apply(&mut self, f: impl FnOnce(&mut PdfDocument) -> Result<pdf::OpResult, String>) -> Result<PageState, String> {
         if self.snaps.is_empty() {
             self.snaps.push(Some(pdf::to_bytes(&self.doc)?));
         }
-        let res = pdf::page_op(&mut self.doc, op);
-        // auch bei Fehler kann das Dokument halb geändert sein → Stand von vorher zurückholen
-        let r = match res {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = self.load(self.rev);
-                return Err(e);
-            }
-        };
-        let bytes = match pdf::to_bytes(&self.doc) {
-            Ok(b) => b,
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            let r = f(&mut self.doc)?;
+            Ok((r, pdf::to_bytes(&self.doc)?))
+        }))
+        .unwrap_or_else(|_| Err("Interner Fehler, voriger Stand wurde geladen".to_string()));
+        let (r, bytes) = match res {
+            Ok(x) => x,
             Err(e) => {
                 let _ = self.load(self.rev);
                 return Err(e);
@@ -102,20 +135,22 @@ impl Open {
         self.snaps.truncate(self.rev + 1);
         self.snaps.push(Some(bytes));
         self.rev += 1;
-        let mut total: usize = self.snaps.iter().flatten().map(Vec::len).sum();
-        for s in self.snaps.iter_mut().take(self.rev) {
-            if total <= SNAP_LIMIT {
-                break;
-            }
-            total -= s.take().map_or(0, |b| b.len());
+        self.edits += 1;
+        self.cut |= trim(&mut self.snaps, self.rev, SNAP_LIMIT);
+        // das eine `warning`-Feld: hat die Operation selbst einen Hinweis, folgt der Code beim nächsten Mal
+        let mut warning = r.warning;
+        if warning.is_none() && self.cut && !self.told {
+            warning = Some(UNDO_CUT.into());
+            self.told = true;
         }
-        Ok(PageState { sizes: self.sizes()?, rev: self.rev, inserted: r.inserted, items: r.items, warning: r.warning })
+        Ok(PageState { sizes: self.sizes()?, rev: self.rev, inserted: r.inserted, items: r.items, warning })
     }
 
     pub fn load(&mut self, rev: usize) -> Result<(), String> {
         let bytes = self.snaps.get(rev).and_then(Option::as_ref).ok_or("Stand nicht mehr verfügbar")?;
         self.doc = PdfDocument::from_bytes(bytes).map_err(|e| e.to_string())?;
         self.rev = rev;
+        self.edits += 1;
         Ok(())
     }
 
@@ -152,7 +187,7 @@ impl Worker {
             let mut docs = Docs::new();
             for job in rx {
                 // Panik in einem Auftrag darf den Thread nicht beenden; Aufrufer bekommt Fehler (Antwortkanal fällt weg)
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut docs)));
+                let _ = catch_unwind(AssertUnwindSafe(|| job(&mut docs)));
             }
         });
         Worker(tx)
@@ -242,8 +277,59 @@ async fn save_pdf(
 }
 
 #[tauri::command]
-async fn page_op(w: tauri::State<'_, Worker>, id: u32, op: pdf::PageOp) -> Result<PageState, String> {
+async fn page_op(w: tauri::State<'_, Worker>, c: tauri::State<'_, OcrCancel>, id: u32, op: pdf::PageOp) -> Result<PageState, String> {
+    if matches!(op, pdf::PageOp::Ocr) {
+        return ocr_pages(&w, &c, id).await;
+    }
     w.run(move |d| doc(d, id)?.page_op(&op)).await
+}
+
+/// Tabs, deren laufende Texterkennung abbrechen soll.
+#[derive(Default)]
+struct OcrCancel(Mutex<HashSet<u32>>);
+
+impl OcrCancel {
+    fn set(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Texterkennung als ein Auftrag je Seite (nur lesend), dazwischen kommen Rendern & Co. dran; erst am Ende
+/// wird alles in einem Schritt eingefügt (ein Undo-Stand). Abbruch → nichts geändert.
+async fn ocr_pages(w: &Worker, cancel: &OcrCancel, id: u32) -> Result<PageState, String> {
+    cancel.set().remove(&id);
+    let (count, edits) = w
+        .run(move |d| {
+            let o = doc(d, id)?;
+            Ok((o.doc.page_count().map_err(|e| e.to_string())?, o.edits))
+        })
+        .await?;
+    let mut found = Vec::new();
+    for i in 0..count {
+        if cancel.set().contains(&id) {
+            return Err(OCR_CANCELLED.into());
+        }
+        if let Some(words) = w.run(move |d| ocr::page(&doc(d, id)?.doc, i)).await? {
+            found.push((i, words));
+        }
+    }
+    if cancel.set().contains(&id) {
+        return Err(OCR_CANCELLED.into());
+    }
+    w.run(move |d| {
+        let o = doc(d, id)?;
+        if o.edits != edits {
+            return Err("Dokument wurde während der Texterkennung geändert".into());
+        }
+        o.apply(|d| Ok(pdf::OpResult { warning: ocr::finish(d, &found)?, ..Default::default() }))
+    })
+    .await
+}
+
+/// Laufende Texterkennung des Tabs nach der aktuellen Seite beenden.
+#[tauri::command]
+fn cancel_ocr(c: tauri::State<'_, OcrCancel>, id: u32) {
+    c.set().insert(id);
 }
 
 /// Seiten (0-basiert) samt Objekten in die app-interne Seiten-Zwischenablage; Einfügen = `page_op` `paste`.
@@ -278,14 +364,19 @@ async fn form_fields(w: tauri::State<'_, Worker>, id: u32, index: i32) -> Result
 
 /// Neue Notiz-PDF anlegen (danach öffnet das Frontend sie als Tab).
 #[tauri::command]
-fn new_pdf(path: PathBuf) -> Result<(), String> {
-    notebook::new_pdf(&path)
+async fn new_pdf(path: PathBuf) -> Result<(), String> {
+    blocking(move || notebook::new_pdf(&path)).await
+}
+
+/// Datei-/Bildarbeit abseits des Hauptthreads (nicht erreichbares Netzlaufwerk friert sonst das Fenster ein).
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// Zuletzt geöffnet/Favoriten: welche Pfade noch als Datei existieren (fehlende blendet das Frontend aus).
 #[tauri::command]
-fn existing(paths: Vec<PathBuf>) -> Vec<bool> {
-    paths.iter().map(|p| p.is_file()).collect()
+async fn existing(paths: Vec<PathBuf>) -> Result<Vec<bool>, String> {
+    blocking(move || Ok(paths.iter().map(|p| p.is_file()).collect())).await
 }
 
 /// Lesezeichen (flach, mit Ebene).
@@ -329,13 +420,13 @@ async fn goto_rev(w: tauri::State<'_, Worker>, id: u32, rev: usize) -> Result<Ve
 
 /// „Öffnen mit": Pfad aus der Kommandozeile.
 #[tauri::command]
-fn read_image(path: PathBuf) -> Result<String, String> {
-    pdf::image_b64(&std::fs::read(&path).map_err(|e| e.to_string())?)
+async fn read_image(path: PathBuf) -> Result<String, String> {
+    blocking(move || pdf::image_b64(&std::fs::read(&path).map_err(|e| e.to_string())?)).await
 }
 
 #[tauri::command]
-fn crop_image(image: String, frac: [f32; 4]) -> Result<String, String> {
-    pdf::crop_b64(&image, frac)
+async fn crop_image(image: String, frac: [f32; 4]) -> Result<String, String> {
+    blocking(move || pdf::crop_b64(&image, frac)).await
 }
 
 #[tauri::command]
@@ -359,9 +450,11 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Worker::start())
+        .manage(OcrCancel::default())
         .setup(|app| {
             use tauri::Manager;
             let _ = ocr::TESSDATA.set(app.path().resource_dir()?.join("tessdata"));
+            std::thread::spawn(|| ocr::cleanup(&std::env::temp_dir()));
             // Fenster startet versteckt und zeigt sich nach dem ersten Bild mit der gewählten Ansicht (kein Aufblitzen);
             // Rückfall, falls die Oberfläche nicht lädt
             let w = app.get_webview_window("main");
@@ -373,7 +466,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing])
+        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing])
         .run(tauri::generate_context!())
         .expect("Tauri-Start fehlgeschlagen");
 }
@@ -397,6 +490,70 @@ mod tests {
         assert_eq!(open.save(&[], None, false, false, None), Err(EXTERN_CHANGED.into()));
         open.save(&[], None, false, true, None).unwrap();
         open.save(&[], None, false, false, None).unwrap();
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Panik mitten in einer Operation: Fehler statt Absturz, voriger Stand geladen, weiter benutzbar.
+    #[test]
+    fn panik_laedt_vorigen_stand() {
+        let path = std::env::temp_dir().join("pdf-note-unit-panik.pdf");
+        let mut d = PdfDocument::new();
+        d.new_page(mupdf::Size::A4).unwrap();
+        pdf::save_atomic(&d, &path, pdf::Crypt::Keep).unwrap();
+        let (mut open, _) = Open::open(path.clone(), None).unwrap();
+        let res = open.apply(|d| {
+            d.new_page(mupdf::Size::A4).unwrap();
+            panic!("Test")
+        });
+        assert!(res.is_err());
+        assert_eq!(open.sizes().unwrap().len(), 1);
+        assert_eq!(open.page_op(&pdf::PageOp::Rotate { index: 0 }).unwrap().rev, 1);
+        // im Release darf eine Panik den Prozess nicht sofort beenden
+        assert!(!include_str!("../Cargo.toml").contains("panic = \"abort\""));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn voriger_stand_bleibt_immer() {
+        let snap = |n: usize| Some(vec![0u8; n]);
+        let mut s = vec![snap(5), snap(20), snap(20)];
+        assert!(trim(&mut s, 2, 10));
+        assert!(s[0].is_none() && s[1].is_some() && s[2].is_some());
+        assert!(!trim(&mut s, 2, 10), "nichts mehr zu verwerfen");
+        let mut s = vec![snap(20), snap(20)];
+        assert!(!trim(&mut s, 1, 10) && s[0].is_some());
+    }
+
+    /// OCR je Seite als eigene Aufträge: ein Undo-Schritt; abgebrochen → nichts geändert.
+    #[test]
+    fn ocr_seitenweise_und_abbruch() {
+        let path = std::env::temp_dir().join("pdf-note-unit-ocrjobs.pdf");
+        let mut d = PdfDocument::new();
+        d.new_page(mupdf::Size::A4).unwrap();
+        d.new_page(mupdf::Size::A4).unwrap();
+        pdf::save_atomic(&d, &path, pdf::Crypt::Keep).unwrap();
+        let w = Worker::start();
+        let cancel = OcrCancel::default();
+        tauri::async_runtime::block_on(async {
+            let p = path.clone();
+            w.run(move |d| {
+                d.insert(1, Open::open(p, None)?.0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(ocr_pages(&w, &cancel, 1).await.unwrap().rev, 1);
+            // Abbruch, während die erste Seite läuft: Auftrag davor in die Schlange stellen
+            let c = std::sync::Arc::new(OcrCancel::default());
+            let c2 = c.clone();
+            w.0.send(Box::new(move |_| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                c2.set().insert(1);
+            }))
+            .unwrap();
+            assert_eq!(ocr_pages(&w, &c, 1).await.err().as_deref(), Some(OCR_CANCELLED));
+            assert_eq!(w.run(|d| Ok(doc(d, 1)?.rev)).await.unwrap(), 1);
+        });
         let _ = std::fs::remove_file(path);
     }
 
