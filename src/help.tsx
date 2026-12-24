@@ -101,7 +101,7 @@ const DE: Chapter[] = [
   ] },
   { id: "ocr", icon: ScanText, title: "Texterkennung (OCR)", lines: [
     [ScanText, "Text erkennen: macht gescannte Seiten durchsuch- und markierbar; läuft lokal mit der mitgelieferten Texterkennung Tesseract."],
-    "Eine laufende Texterkennung lässt sich mit dem X in der Leiste abbrechen.",
+    "Eine laufende Texterkennung lässt sich mit dem X in der Leiste abbrechen; daneben steht die erkannte Seite (x/y).",
   ] },
   { id: "forms", icon: ClipboardPen, title: "Formulare", lines: [
     "Formularfelder sind in jedem Werkzeug farbig hinterlegt (grau = schreibgeschützt, blasser = ausgefüllt; nur auf dem Bildschirm, nicht in PDF oder Druck). Zeiger darüber oder Tab zeigt die Erklärung; ein Klick mit Auswahl/Text legt dort kein Textfeld an.",
@@ -221,7 +221,7 @@ const EN: Chapter[] = [
   ] },
   { id: "ocr", icon: ScanText, title: "Text recognition (OCR)", lines: [
     [ScanText, "Recognise text: makes scanned pages searchable and selectable; runs locally with the bundled Tesseract engine."],
-    "A running text recognition can be cancelled with the X in the toolbar.",
+    "A running text recognition can be cancelled with the X in the toolbar; the page progress (x/y) is shown next to it.",
   ] },
   { id: "forms", icon: ClipboardPen, title: "Forms", lines: [
     "Form fields are highlighted in every tool (grey = read-only, fainter = filled; on screen only, not in the PDF or print). Hover or Tab shows an explanation; a click with select/text does not create a text box there.",

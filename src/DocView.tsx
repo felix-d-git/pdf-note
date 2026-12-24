@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/immutability, react-hooks/refs -- Zwischenablage ist bewusst modulweit, Refs nur in Ereignissen; früher wegen try/finally ohnehin nicht analysiert */
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { message, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
@@ -46,6 +47,8 @@ let pageClip = false;
 const SearchHit = z.object({ page: z.number().int(), rect: z.array(z.number()).length(4) });
 type SearchHit = z.infer<typeof SearchHit>;
 const NO_HITS: Hit[] = [];
+/** Backend-Ereignis je erkannter Seite */
+const OcrProgress = z.object({ id: z.number().int(), done: z.number().int().nonnegative(), total: z.number().int().positive() });
 // ponytail: feste Handballen-Schwellen, je nach Gerät nachjustieren
 const PALM_MS = 500; // so lange nach dem letzten Stiftereignis zählt Finger als Handballen
 const PALM_PX = 40; // breitere Berührung = Handballen
@@ -239,8 +242,18 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   /** Adresse, die nach Rückfrage im Standard-Browser geöffnet wird */
   const [openUrl, setOpenUrl] = useState<string>();
   const [saveDlg, setSaveDlg] = useState<{ flat: boolean; encrypt: boolean; pw: string; pw2: string; error?: string }>();
-  /** OCR läuft bzw. wird abgebrochen (ponytail: kein Seitenfortschritt, das Backend meldet keinen) */
+  /** OCR läuft bzw. wird abgebrochen */
   const [ocr, setOcr] = useState<"run" | "cancel">();
+  const [ocrAt, setOcrAt] = useState<{ done: number; total: number }>();
+  const ocrOn = !!ocr;
+  useEffect(() => {
+    if (!ocrOn) return;
+    const un = listen("ocr-progress", (e) => {
+      const p = OcrProgress.safeParse(e.payload);
+      if (p.success && p.data.id === id) setOcrAt(p.data);
+    }).catch(() => undefined);
+    return () => void un.then((f) => f?.());
+  }, [ocrOn, id]);
   /** Abbruch auch, solange die Texterkennung noch in der Warteschlange steht */
   const ocrStop = useRef(false);
   const first = useRef(false);
@@ -1364,6 +1377,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
           <MenuItem icon={ScanText} label={T.ocr} disabled={!!ocr} onClick={() => {
             ocrStop.current = false;
             setOcr("run");
+            setOcrAt(undefined);
             void pageOp({ op: "ocr" }, (its) => its).finally(() => setOcr(undefined));
           }} />
         </Menu>
@@ -1384,7 +1398,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         ) : null}
         {ocr && (
           <span role="status" className="flex items-center gap-1 text-sm text-accent">
-            <LoaderCircle size={14} aria-hidden className="animate-spin" />{T.ocrRunning}
+            <LoaderCircle size={14} aria-hidden className="animate-spin" />{T.ocrRunning}{ocrAt && ` ${T.ocrPage(ocrAt.done, ocrAt.total)}`}
             <IconBtn icon={X} label={T.ocrCancel} disabled={ocr === "cancel"} onClick={() => {
               ocrStop.current = true;
               setOcr("cancel");

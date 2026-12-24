@@ -16,6 +16,9 @@ const calls = vi.hoisted(() => [] as Call[]);
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args: Record<string, unknown>) => new Promise((done, fail) => calls.push({ cmd, args, done, fail })),
 }));
+const events = vi.hoisted(() => ({} as Record<string, (e: { payload: unknown }) => void>));
+const unlisten = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/event", () => ({ listen: async (name: string, f: (e: { payload: unknown }) => void) => ((events[name] = f), unlisten) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn(), message: vi.fn() }));
 const page = vi.hoisted(() => ({} as { p: ComponentProps<typeof PageView> }));
 vi.mock("./PageView", async (orig) => ({
@@ -289,4 +292,19 @@ test("ZIEL_OFFEN: Fehler im „Speichern unter“-Dialog, er bleibt offen, Ände
   await fail("save_pdf", "ZIEL_OFFEN");
   expect(dlg()?.textContent).toContain(T.targetOpen);
   expect(await apis.get("1")?.leave()).toBe(true);
+});
+
+test("#101 OCR zeigt die Seite x/y; fremde Dokumente und unbrauchbare Daten zählen nicht; danach abgemeldet", async () => {
+  unlisten.mockClear();
+  mount();
+  press(T.ocr);
+  await tick();
+  const emit = (payload: unknown) => act(() => events["ocr-progress"]?.({ payload }));
+  emit({ id: 1, done: 2, total: 7 });
+  emit({ id: 2, done: 3, total: 7 });
+  emit({ id: 1, done: "x", total: 7 });
+  expect(host.textContent).toContain(`${T.ocrRunning} ${T.ocrPage(2, 7)}`);
+  await answer("page_op", state(1));
+  expect(host.textContent).not.toContain(T.ocrRunning);
+  expect(unlisten).toHaveBeenCalled();
 });
