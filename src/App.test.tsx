@@ -117,3 +117,13 @@ test("Neue Notiz-PDF mit Vorlage: Vorlagenseite statt der leeren, gespeichert, d
     .toEqual(["new_pdf", "open_pdf", "page_op", "page_op", "save_pdf", "close_pdf", "open_pdf"]);
   expect(h.calls.find(([c]) => c === "page_op")?.[1].op).toMatchObject({ op: "blank", at: 0, template: "grid" });
 });
+
+test("„Neu“ auf den Pfad eines offenen Tabs: abgelehnt, bevor new_pdf läuft (mit und ohne Vorlage)", async () => {
+  await openFile("C:\\x\\a.pdf");
+  h.pick = "c:/x/A.pdf";
+  for (const label of [T.blank, T.squared]) {
+    await click(all("[data-close]").find((b) => b.textContent === label) as HTMLElement);
+  }
+  expect(h.calls.filter(([c]) => c === "new_pdf")).toEqual([]);
+  expect(host.querySelector("[role=status]")?.textContent).toContain(T.newOverOpen("A.pdf"));
+});

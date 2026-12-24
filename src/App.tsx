@@ -276,6 +276,10 @@ export default function App() {
     try {
       p = await saveDialog({ defaultPath: "Notizen.pdf", filters: [{ name: "PDF", extensions: ["pdf"] }] });
       if (!p) return;
+      // eine offene Datei nie mit einer leeren (Vorlage) überschreiben
+      const path = p;
+      await restored;
+      if ([...live.current.tabs.map((t) => t.path), ...opening.current].some((o) => samePath(o, path))) return setError(T.newOverOpen(fileName(path)));
       await invoke("new_pdf", { path: p });
       if (template) await applyTemplate(p, template);
     } catch (e) {
