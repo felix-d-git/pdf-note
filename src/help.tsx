@@ -21,11 +21,13 @@ const DE: Chapter[] = [
     [FolderOpen, "Öffnen (oder PDF ins Fenster ziehen); jede PDF bekommt einen Tab."],
     [Star, "Zuletzt geöffnet (Uhr-Symbol neben „Öffnen“ und im leeren Fenster): die letzten 10 Dateien, Favoriten per Stern oben angeheftet. Gespeichert in den Einstellungen dieses Geräts; Dateien, die nicht mehr da sind, werden ausgeblendet."],
     [NotebookPen, "Neue Notiz-PDF: legt eine leere A4-Seite an."],
+    "Zoom: Prozentfeld in der Leiste anklicken, Zahl tippen, Enter; Strg+0 = Seitenbreite.",
   ] },
   { id: "layers", icon: Layers, title: "Ebenen 1/2/3", lines: [
     ...LAYERS.map(([l, icon, name]): Line => [icon, `${name} – Taste ${l}`]),
     "Ebene 1: Text und Inhalt der Original-PDF. Ebene 2: Bilder, Linien, Pfeile, Rechtecke, Kreise, Koordinatensysteme. Ebene 3: Handschrift und Textfelder – Stift- und Marker-Striche landen immer hier, auch mit der Maus gezeichnet.",
     "Werkzeuge wechseln die Ebene selbst; ein Klick allein ändert sie nicht. Auswählen und Radieren wirken nur auf der aktuellen Ebene.",
+    "Triffst du mit dem Radierer ein Objekt einer anderen Ebene, nennt ein Hinweis diese Ebene.",
   ] },
   { id: "auto", icon: ArrowLeftRight, title: "Gerät bestimmt Werkzeug", lines: [
     [ArrowLeftRight, "An: Stift und Maus haben je ein eigenes Werkzeug. Stift schreibt mit dem zuletzt benutzten Stift/Marker; Maus wählt aus, bis du ein Werkzeug anklickst – das bleibt bis zum nächsten Wechsel. Rahmen = Maus-Werkzeug, Punkt = Stift-Werkzeug."],
@@ -79,6 +81,7 @@ const DE: Chapter[] = [
   { id: "tabs", icon: Columns2, title: "Tabs und Split View", lines: [
     "Tabs per Ziehen umsortieren; Strg+Tab wechselt.",
     [Columns2, "Split View: zwei Hälften mit eigener Tab-Leiste über alle offenen PDFs – Tab-Klick wählt nur für diese Hälfte, dieselbe PDF geht in beiden; + öffnet in dieser Hälfte. Trennlinie verschieben."],
+    "Mittelklick schließt einen Tab; in der Tab-Leiste wählen Pfeiltasten, Pos1 und Ende.",
   ] },
   { id: "pages", icon: Files, title: "Seiten", lines: [
     [Files, "Seitenleiste: Klick springt zur Seite, Vorschaubilder ziehen sortiert um, Rechtsklick löscht oder dreht. Die Leiste scrollt unabhängig; Knopf „Zur aktuellen Seite“ holt die Miniatur der sichtbaren Seite ins Bild."],
@@ -90,6 +93,7 @@ const DE: Chapter[] = [
     [NotebookPen, "Neue Notiz-PDF anlegen und beliebig Seiten mit Vorlage (liniert, kariert, Punkte) anfügen."],
     [FileCode, "Markdown-Seite: Text in Markdown schreiben, wird als Seite gesetzt – **fett**, *kursiv*, `Code`, [Link](https://…), Listen, Tabellen, Formeln $…$ und $$…$$ (offline, als Vektor). Fehlerhafte Formel bleibt als Code stehen."],
     [FilePenLine, "Bearbeiten: Doppelklick mit dem Lasso, Kontextmenü der Miniatur oder „Markdown bearbeiten“ im Seiten-Menü. Links Quelltext, rechts Vorschau; Esc/Fertig übernimmt (ein Undo-Schritt), Abbrechen verwirft. Striche und Objekte bleiben; liegen sie unter dem neuen Seitenende, kommt ein Hinweis."],
+    "Beim Anlegen („Neu“) wählst du die Vorlage: leer, liniert oder kariert.",
   ] },
   { id: "search", icon: Search, title: "Suche und Anker-Links", lines: [
     "Strg+F sucht im Text der PDF; Enter = nächster, Umschalt+Enter = voriger Treffer.",
@@ -97,6 +101,7 @@ const DE: Chapter[] = [
   ] },
   { id: "ocr", icon: ScanText, title: "Texterkennung (OCR)", lines: [
     [ScanText, "Text erkennen: macht gescannte Seiten durchsuch- und markierbar; läuft lokal mit der mitgelieferten Texterkennung Tesseract."],
+    "Eine laufende Texterkennung lässt sich mit dem X in der Leiste abbrechen.",
   ] },
   { id: "forms", icon: ClipboardPen, title: "Formulare", lines: [
     "Formularfelder sind in jedem Werkzeug farbig hinterlegt (grau = schreibgeschützt, blasser = ausgefüllt; nur auf dem Bildschirm, nicht in PDF oder Druck). Zeiger darüber oder Tab zeigt die Erklärung; ein Klick mit Auswahl/Text legt dort kein Textfeld an.",
@@ -133,11 +138,13 @@ const EN: Chapter[] = [
     [FolderOpen, "Open (or drop a PDF onto the window); each PDF gets a tab."],
     [Star, "Recent files (clock icon next to “Open” and in the empty window): the last 10 files, favourites pinned on top with the star. Stored in this device's settings; files that no longer exist are hidden."],
     [NotebookPen, "New note PDF: creates a blank A4 page."],
+    "Zoom: click the percent field in the toolbar, type a number, Enter; Ctrl+0 = fit width.",
   ] },
   { id: "layers", icon: Layers, title: "Layers 1/2/3", lines: [
     ...LAYERS.map(([l, icon, name]): Line => [icon, `${name} – key ${l}`]),
     "Layer 1: text and content of the original PDF. Layer 2: images, lines, arrows, rectangles, circles, coordinate systems. Layer 3: handwriting and text boxes.",
     "Tools switch the layer on their own; a click alone does not. Selecting and erasing only affect the current layer.",
+    "If the eraser hits an object on another layer, a hint names that layer.",
   ] },
   { id: "auto", icon: ArrowLeftRight, title: "Device picks tool", lines: [
     [ArrowLeftRight, "On: pen and mouse each keep their own tool (pen = pen, mouse = select/text). Frame = mouse tool, dot = pen tool."],
@@ -191,6 +198,7 @@ const EN: Chapter[] = [
   { id: "tabs", icon: Columns2, title: "Tabs and Split View", lines: [
     "Drag tabs to reorder; Ctrl+Tab switches.",
     [Columns2, "Split View: two PDFs side by side. Drag a tab onto a half; with Ctrl the same PDF in both halves. Move the divider."],
+    "Middle-click closes a tab; in the tab bar the arrow keys, Home and End select.",
   ] },
   { id: "pages", icon: Files, title: "Pages", lines: [
     [Files, "Sidebar: drag thumbnails to reorder, click (Ctrl/Shift for several), right-click: delete, cut, copy, paste (also into other tabs), duplicate, rotate; Del deletes. The sidebar scrolls on its own; „Go to current page“ brings the visible page's thumbnail into view."],
@@ -202,6 +210,7 @@ const EN: Chapter[] = [
     [NotebookPen, "Create a new note PDF and add pages with a template (lined, squared, dots)."],
     [FileCode, "Markdown page: write Markdown, it is typeset as a page – **bold**, *italic*, `code`, [link](https://…), lists, tables, formulas $…$ and $$…$$ (offline, as vectors). A faulty formula stays as code."],
     [FilePenLine, "Edit: double-click with the lasso, thumbnail context menu or „Edit Markdown“ in the pages menu. Source left, preview right; Esc/Done applies (one undo step), Cancel discards. Strokes and objects stay; a hint appears if they lie below the new page end."],
+    "When creating a note („New“) you choose the template: blank, lined or squared.",
   ] },
   { id: "search", icon: Search, title: "Search and anchor links", lines: [
     "Ctrl+F searches the PDF text; Enter = next, Shift+Enter = previous hit.",
@@ -209,6 +218,7 @@ const EN: Chapter[] = [
   ] },
   { id: "ocr", icon: ScanText, title: "Text recognition (OCR)", lines: [
     [ScanText, "Recognise text: makes scanned pages searchable and selectable; runs locally with the bundled Tesseract engine."],
+    "A running text recognition can be cancelled with the X in the toolbar.",
   ] },
   { id: "forms", icon: ClipboardPen, title: "Forms", lines: [
     "Form fields are highlighted in every tool (grey = read-only, fainter = filled; on screen only, not in the PDF or print). Hover or Tab shows an explanation; a click with select/text does not create a text box there.",
