@@ -357,3 +357,36 @@ test("#68 fehlgeschlagene Seitenoperation: Meldung, Objekte und Stand bleiben", 
   expect(page.p.items).toHaveLength(1);
   expect(await apis.get("1")?.leave()).toBe(false);
 });
+
+test("Suche offen: nach Objekt-Änderung und Undo wird neu gesucht, die Trefferstelle bleibt", async () => {
+  const label = (id: number, y: number): Item => ({ ...stroke(id), kind: "text", text: "Haus", points: [[10, y, 0.5], [60, y + 10, 0.5]] });
+  mount([label(1, 10), label(2, 100), label(3, 200)]);
+  const later = () => act(async () => void (await new Promise((r) => setTimeout(r, 400))));
+  const status = () => host.querySelector('[role="status"].font-mono')?.textContent;
+  key("f", true);
+  const input = host.querySelector<HTMLInputElement>(`input[aria-label="${T.search}"]`) as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "haus");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => input.form?.requestSubmit());
+  await answer("search", []);
+  act(() => input.form?.requestSubmit());
+  expect(status()).toBe("2/3");
+  act(() => page.p.onSelect(0, [1]));
+  key("Delete");
+  await later();
+  await answer("search", []);
+  expect(status()).toBe("1/2");
+  key("z", true);
+  await later();
+  await answer("search", []);
+  expect(status()).toBe("2/3");
+  // Suche zu → nichts tun
+  press(T.searchClose);
+  const n = sent("search").length;
+  act(() => page.p.onSelect(0, [2]));
+  key("Delete");
+  await later();
+  expect(sent("search")).toHaveLength(n);
+});
