@@ -20,8 +20,8 @@ Versionen in den Tabellen nur als Hauptversion (bei `0.x` die Minor-Stufe), dami
 | Zod | 4.x | MIT | Validierung an Grenzen |
 | MathJax (`mathjax-full`, MathJax Consortium), inkl. MathJax-TeX-Schriftdaten | 3.2.2 | Apache-2.0 | Formeln auf Markdown-Seiten: TeX → SVG → PDF-Pfade, lokal gebündelt (nur TeX-Eingabe, SVG-Ausgabe, base+ams; Abhängigkeiten speech-rule-engine/mhchemparser/mj-context-menu nicht gebündelt) |
 | Tailwind CSS (Tailwind Labs, Inc.) | 4.x | MIT | Styles; Preflight- und Utility-CSS steckt im ausgelieferten Stylesheet (Lizenztext `tailwindcss-LICENSE.txt`) |
-| Manrope (Mikhail Sharanda), Paket `@fontsource-variable/manrope` | 5.x | SIL OFL 1.1 | UI-Schrift, lokal gebündelt |
-| IBM Plex Mono (IBM), Paket `@fontsource/ibm-plex-mono` | 5.x | SIL OFL 1.1 | Mono-Schrift, lokal gebündelt |
+| Manrope (Mikhail Sharanda), Paket `@fontsource-variable/manrope` | 6.x | SIL OFL 1.1 | UI-Schrift, lokal gebündelt |
+| IBM Plex Mono (IBM), Paket `@fontsource/ibm-plex-mono` | 6.x | SIL OFL 1.1 | Mono-Schrift, lokal gebündelt |
 
 ### MuPDF-Drittbibliotheken (in `mupdf-sys` 0.8.0 enthalten)
 
