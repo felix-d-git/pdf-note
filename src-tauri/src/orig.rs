@@ -4,6 +4,7 @@
 use mupdf::pdf::{PdfDocument, PdfObject, PdfPage};
 use mupdf::{Error, Matrix, Rect};
 use serde::Deserialize;
+use std::collections::HashSet;
 
 fn is_ws(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0 | 0x0c)
@@ -448,7 +449,110 @@ pub(crate) fn redact(doc: &mut PdfDocument, index: i32, rect: [f32; 4]) -> Resul
     if !(rect.iter().all(|v| v.is_finite()) && x1 > x0 && y1 > y0) {
         return Err("UNGUELTIGER_BEREICH".into());
     }
-    redact_page(doc, index, &[rect], 0)
+    let err = |e: Error| e.to_string();
+    remove_annots(doc, index, rect).map_err(err)?;
+    redact_page(doc, index, &[rect], 0)?;
+    // eine Markdown-Seite trägt ihren Quelltext mit – der enthielte das Geschwärzte weiter
+    doc.find_page(index).map_err(err)?.dict_delete(crate::notebook::MD_KEY).map_err(err)
+}
+
+/// Voller Feldname (`/T` entlang `/Parent`).
+fn field_name(node: &PdfObject) -> Result<String, Error> {
+    let mut parts = Vec::new();
+    let mut next = Some(node.clone());
+    for _ in 0..32 {
+        let Some(n) = next else { break };
+        if let Some(t) = n.get_dict("T")? {
+            parts.push(t.as_string()?);
+        }
+        next = n.get_dict("Parent")?;
+    }
+    parts.reverse();
+    Ok(parts.join("."))
+}
+
+/// Formularfelder und fremde Anmerkungen, die `rect` schneiden, ganz entfernen: ihr Wert bzw. Text liegt nicht im
+/// Seiteninhalt. Ein Feld fällt mit allen Widgets auf allen Seiten. Links übernimmt die Redaction selbst.
+fn remove_annots(doc: &mut PdfDocument, index: i32, [x0, y0, x1, y1]: [f32; 4]) -> Result<(), Error> {
+    let kind = |a: &PdfObject| -> Result<Vec<u8>, Error> { a.get_dict("Subtype")?.map_or(Ok(Vec::new()), |s| s.as_name()) };
+    let num = |a: &PdfObject| -> Result<i32, Error> { if a.is_indirect()? { a.as_indirect() } else { Ok(0) } };
+    let page = doc.load_pdf_page(index)?;
+    let b = page.bounds()?;
+    let m = mul(&page.ctm()?, &Matrix::new_translate(-b.x0, -b.y0));
+    let (mut names, mut widgets, mut others) = (HashSet::new(), HashSet::new(), HashSet::new());
+    if let Some(mut annots) = page.object().get_dict("Annots")? {
+        for i in (0..annots.len()? as i32).rev() {
+            let Some(a) = annots.get_array(i)? else { continue };
+            let sub = kind(&a)?;
+            if sub == b"Link" || sub == b"Popup" {
+                continue;
+            }
+            let Some(r) = a.get_dict("Rect")? else { continue };
+            let v: Vec<f32> = (0..4).filter_map(|j| r.get_array(j).ok()?.and_then(|v| v.as_float().ok())).collect();
+            let [a0, b0, a1, b1] = v[..] else { continue };
+            let r = bounds(&[(a0, b0), (a1, b0), (a0, b1), (a1, b1)], &m, 0.0);
+            if !(r.x0 < x1 && r.x1 > x0 && r.y0 < y1 && r.y1 > y0) {
+                continue;
+            }
+            if sub == b"Widget" {
+                let name = field_name(&a)?;
+                if name.is_empty() {
+                    widgets.insert(num(&a)?);
+                } else {
+                    names.insert(name);
+                }
+            } else {
+                others.extend(a.get_dict("Popup")?.map(|p| num(&p)).transpose()?);
+                others.insert(num(&a)?);
+                annots.array_delete(i)?;
+            }
+        }
+    }
+    let count = doc.page_count()?;
+    for p in 0..count {
+        let Some(mut annots) = doc.find_page(p)?.get_dict("Annots")? else { continue };
+        let mut hit = Vec::new();
+        for i in (0..annots.len()? as i32).rev() {
+            let Some(a) = annots.get_array(i)? else { continue };
+            let n = num(&a)?;
+            if n != 0 && others.contains(&n) {
+                annots.array_delete(i)?;
+            } else if kind(&a)? == b"Widget" && (widgets.contains(&n) || names.contains(&field_name(&a)?)) {
+                hit.push(n);
+            }
+        }
+        for xref in hit {
+            // Werte auch an übergeordneten Knoten weg – die bleiben bei verschachtelten Feldern bestehen
+            let mut node = doc.new_indirect(xref, 0)?.resolve()?;
+            for _ in 0..32 {
+                let Some(mut n) = node else { break };
+                for k in ["V", "DV", "RV", "AP"] {
+                    n.dict_delete(k)?;
+                }
+                node = n.get_dict("Parent")?;
+            }
+            // trägt das Widget selbst aus Feldern und Seite aus; ohne Feldtyp kennt MuPDF es nicht
+            let _ = crate::form::delete(doc, p, xref);
+            if let Some(mut annots) = doc.find_page(p)?.get_dict("Annots")? {
+                for i in (0..annots.len()? as i32).rev() {
+                    if annots.get_array(i)?.map(|a| num(&a)).transpose()? == Some(xref) {
+                        annots.array_delete(i)?;
+                    }
+                }
+            }
+            others.insert(xref);
+        }
+    }
+    if !(names.is_empty() && widgets.is_empty()) {
+        if let Some(mut form) = doc.catalog()?.get_dict("AcroForm")? {
+            form.dict_delete("XFA")?; // XFA-Daten wiederholen die Feldwerte
+        }
+    }
+    // Objekt selbst löschen: Antworten, Strukturbaum o. Ä. hielten es sonst in der Datei
+    for n in others.into_iter().filter(|&n| n != 0) {
+        doc.delete_object(n)?;
+    }
+    Ok(())
 }
 
 /// Schlüssel am Formular aus „Platz einfügen“. Bleibt erhalten, auch wenn die Redaction das Formular umbenennt
@@ -779,6 +883,42 @@ mod tests {
         redact(&mut d, 0, [0.0, 10.0, 200.0, 25.0]).unwrap();
         assert!(!entpackt(&d).contains("oben"));
         assert_eq!(d.page_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn schwaerzen_entfernt_markdown_quelltext() {
+        let mut d = PdfDocument::new();
+        d.new_page(mupdf::Size::new(595.0, 842.0)).unwrap();
+        crate::notebook::render(&mut d, 0, "GEHEIMWORT", true, &[]).unwrap();
+        assert!(entpackt(&d).contains("GEHEIMWORT"));
+        redact(&mut d, 0, [0.0, 0.0, 595.0, 200.0]).unwrap();
+        assert!(!entpackt(&d).contains("GEHEIMWORT"));
+        assert_eq!(crate::notebook::markdown(&d, 0).unwrap(), None);
+    }
+
+    #[test]
+    fn schwaerzen_entfernt_felder_und_anmerkungen() {
+        // Feld „Konto“ mit zwei Widgets (eines außerhalb, auf Seite 2), Notiz im und eine neben dem Bereich
+        let pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R] /DA (/Helv 0 Tf 0 g) >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 9 0 R 10 0 R 11 0 R] >> endobj\n\
+             4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [6 0 R] >> endobj\n\
+             5 0 obj << /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [10 170 100 190] /AP << /N 7 0 R >> >> endobj\n\
+             6 0 obj << /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [10 100 100 120] /AP << /N 7 0 R >> >> endobj\n\
+             7 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 90 20] /Length 30 >> stream\nBT 2 2 Td (GEHEIMBILD) Tj ET\nendstream endobj\n\
+             8 0 obj << /FT /Tx /T (Konto) /V (GEHEIMWERT) /DV (GEHEIMVOR) /Kids [5 0 R 6 0 R] >> endobj\n\
+             9 0 obj << /Type /Annot /Subtype /Square /Rect [120 170 150 190] /Contents (GEHEIMNOTIZ) /Popup 10 0 R >> endobj\n\
+             10 0 obj << /Type /Annot /Subtype /Popup /Rect [190 10 199 20] /Parent 9 0 R >> endobj\n\
+             11 0 obj << /Type /Annot /Subtype /Square /Rect [10 10 30 30] /Contents (BLEIBT) >> endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n";
+        let mut d = PdfDocument::from_bytes(pdf.as_bytes()).unwrap();
+        assert!(entpackt(&d).contains("GEHEIMWERT"));
+        redact(&mut d, 0, [0.0, 0.0, 200.0, 40.0]).unwrap();
+        let t = entpackt(&d);
+        assert!(!t.contains("GEHEIM"), "{t}");
+        assert!(t.contains("BLEIBT"), "{t}");
+        assert_eq!(d.load_pdf_page(0).unwrap().annotations().count(), 1);
+        assert_eq!(d.load_pdf_page(1).unwrap().widgets().count(), 0);
     }
 
     #[test]

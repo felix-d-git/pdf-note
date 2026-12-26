@@ -11,7 +11,7 @@ use std::path::Path;
 /// Marked-Content-Tag für festen Seiteninhalt (Vorlage, Markdown-Satz): nicht als Original-Objekt wählbar.
 pub const FIXED: &str = "PDFNoteFix";
 /// Seiten-Dictionary-Schlüssel mit dem Markdown-Quelltext; vorhanden = Markdown-Seite.
-const MD_KEY: &str = "PDFNoteMD";
+pub(crate) const MD_KEY: &str = "PDFNoteMD";
 const MD_LIMIT: usize = 200_000;
 const MAX_HEIGHT: f32 = 14_400.0; // PDF-Grenze für Seitenlänge (200 inch)
 const MM: f32 = 72.0 / 25.4;
