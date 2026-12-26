@@ -21,7 +21,7 @@ import {
   activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
 } from "./tabs";
 import { Tour, tourSeen } from "./tour";
-import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, NumField, on, pwProblem, Toast, useEscape, useFit, useOutside } from "./ui";
+import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, NumField, on, pwProblem, Toast, useEscape, useFit, useOutside, HIT_PX } from "./ui";
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** Sitzung einmal je Programmstart wiederherstellen (StrictMode führt Effekte doppelt aus); Öffnen wartet darauf */
@@ -693,7 +693,7 @@ export default function App() {
           <div
             role="separator"
             aria-label={T.divider}
-            className="w-2 shrink-0 cursor-col-resize bg-line select-none hover:bg-accent"
+            className="relative z-20 w-2 shrink-0 cursor-col-resize bg-line select-none hover:bg-accent"
             style={{ order: 1, touchAction: "none" }}
             title={T.divider}
             onPointerDown={(e) => {
@@ -703,7 +703,10 @@ export default function App() {
             onPointerMove={dividerMove}
             onPointerUp={dividerUp}
             onLostPointerCapture={() => setRatio(Number(root.current?.style.getPropertyValue("--r")) || ratio)}
-          />
+          >
+            {/* 24 px Greiffläche; links schmal, dort liegt die Bildlaufleiste der linken Hälfte */}
+            <span data-hit className="absolute inset-y-0" style={{ left: -4, right: 8 - HIT_PX + 4 }} />
+          </div>
         )}
         {drop?.pane !== undefined && (
           <div

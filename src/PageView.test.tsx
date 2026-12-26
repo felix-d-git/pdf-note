@@ -1005,3 +1005,39 @@ test("Auto-Schriftgröße (DA 0) wie MuPDF", () => {
   expect(autoFontSize(54, 21, 0, false)).toBe(17); // leeres Feld
   expect(autoFontSize(200, 80, 5, true)).toBe(12); // mehrzeilig fest
 });
+
+/** Greiffläche eines Griffs: Kantenlänge (Innenmaß = sichtbar minus 2×Rand) plus Überstand der Trefferfläche */
+const hitSize = (el: Element, visible: number) => {
+  const s = (el.querySelector("[data-hit]") as HTMLElement | null)?.style;
+  const px = (v: string | undefined) => parseFloat(v || "0");
+  return s ? [visible - 2 - px(s.left) - px(s.right), visible - 2 - px(s.top) - px(s.bottom)] : [visible, visible];
+};
+
+test("Griffe: mindestens 24 px Greiffläche, nach innen nicht über den sichtbaren Griff hinaus", async () => {
+  mount("lasso", 2, [obj(1, "image", 100, 100, 200, 150)], { sel: [1] });
+  const handles = [...host.querySelectorAll<HTMLElement>("[data-handle]")];
+  expect(handles).toHaveLength(9);
+  for (const h of handles) {
+    const size = h.dataset.handle === "rot" ? 12 : 10;
+    for (const n of hitSize(h, size)) expect(n).toBeGreaterThanOrEqual(24);
+  }
+  // Ecke „nw“: rechts/unten endet die Fläche am Griff selbst, das Objekt darunter bleibt verschiebbar
+  const nw = (host.querySelector('[data-handle="nw"] [data-hit]') as HTMLElement).style;
+  expect([nw.right, nw.bottom]).toEqual(["-1px", "-1px"]);
+  act(() => root.unmount());
+  mount("form", undefined, undefined, { formEdit: true });
+  await act(async () => {});
+  act(() => host.querySelector<HTMLInputElement>("input[data-field]")?.focus());
+  const fields = [...host.querySelectorAll("[data-fgrip]:not([data-fgrip=move])")];
+  expect(fields).toHaveLength(8);
+  for (const h of fields) for (const n of hitSize(h, 10)) expect(n).toBeGreaterThanOrEqual(24);
+});
+
+test("Verschiebeleiste eines Textfelds: 24 px hohe Greiffläche nur nach oben; der n-Griff deckt sie nicht zu", () => {
+  mount("lasso", 3, [{ ...obj(1, "text", 100, 100, 200, 120), layer: 3 }], { sel: [1] });
+  const bar = (host.querySelector("[data-tgrip] [data-hit]") as HTMLElement | null)?.style;
+  expect(8 - parseFloat(bar?.top ?? "0") - parseFloat(bar?.bottom ?? "0")).toBeGreaterThanOrEqual(24);
+  expect(bar?.bottom).toBe("0px");
+  expect(host.querySelector('[data-handle="n"]')).not.toBeNull();
+  expect(host.querySelector('[data-handle="n"] [data-hit]')).toBeNull();
+});

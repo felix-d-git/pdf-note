@@ -12,7 +12,7 @@ import { CropBox, HANDLE_CURSOR, HANDLES } from "./Crop";
 import { errText } from "./errors";
 import { T } from "./i18n";
 import { isGlobal } from "./keys";
-import { IconBtn, useOutside } from "./ui";
+import { IconBtn, useOutside, Hit, HIT_PX } from "./ui";
 import { targetLayer } from "./layers";
 import { toolFor, type Settings, type Tool } from "./settings";
 import { CharLine, posAt, selRange, type Pos } from "./textsel";
@@ -296,7 +296,10 @@ export const TAG_ICON: Record<Tag, LucideIcon> = { important: CircleAlert, quest
 const grips = (grip: string, width: string, id: number, sized = true) => (
   <>
     <span {...{ [`data-${grip}`]: id }} title={T.move}
-      className="pointer-events-auto absolute -top-2.5 left-0 h-2 w-full cursor-move rounded-xs bg-accent/50" />
+      className="pointer-events-auto absolute -top-2.5 left-0 h-2 w-full cursor-move rounded-xs bg-accent/50">
+      {/* 24 px hoch, nur nach oben: der Text darunter bleibt anklickbar */}
+      <span data-hit className="absolute" style={{ top: 8 - HIT_PX, bottom: 0, left: 0, right: 0, minWidth: HIT_PX }} />
+    </span>
     {sized && <span {...{ [`data-${width}`]: id }} title={T.width}
       className="pointer-events-auto absolute top-0 -right-2 h-full w-1.5 cursor-ew-resize rounded-xs bg-accent/50 before:absolute before:top-1/2 before:-right-4 before:-left-0.5 before:h-full before:min-h-6 before:-translate-y-1/2 before:content-['']" />}
   </>
@@ -846,7 +849,8 @@ export function PageView(p: PageProps) {
       }
       // Rahmen um Textfeld/Absatz unter der Maus; Rand großzügig, damit Griffleiste/Breitengriff erreichbar bleiben
       const lasso = (e.pointerType === "pen" ? p.penTool : tool) === "lasso";
-      setHovT(lasso ? textAt(x, y, 8 / zoom)?.id : undefined);
+      // über der Greiffläche der Griffe (ragt über den Rand hinaus) bleibt der Rahmen stehen
+      if (!(e.target as Element).closest("[data-tgrip], [data-twidth]")) setHovT(lasso ? textAt(x, y, 8 / zoom)?.id : undefined);
       setHovP(lasso && p.layer === 1 && !pedit ? paraAt(x, y) : -1);
       return;
     }
@@ -1274,17 +1278,22 @@ export function PageView(p: PageProps) {
               style={{
                 left: k.includes("w") ? 0 : k.includes("e") ? "100%" : "50%", top: k.includes("n") ? 0 : k.includes("s") ? "100%" : "50%",
                 cursor: `${HANDLE_CURSOR[k] ?? "move"}-resize`,
-              }} />
+              }}>
+              {/* Textfeld: oben liegt die Verschiebeleiste, der n-Griff deckt sie nicht zu (Höhe zieht der s-Griff) */}
+              {!(k === "n" && sel.length === 1 && sel[0]?.kind === "text") && <Hit side={k} size={10} />}
+            </span>
           ))}
           {rotatable && (
             <span data-handle="rot" title={`${T.turn} (${T.shift}: 15°)`}
-              className="pointer-events-auto absolute -top-6 left-1/2 h-3 w-3 -translate-x-1/2 cursor-grab rounded-full border border-white bg-accent before:absolute before:-inset-[7px] before:content-['']" />
+              className="pointer-events-auto absolute -top-9 left-1/2 h-3 w-3 -translate-x-1/2 cursor-grab rounded-full border border-white bg-accent">
+              <Hit side="n" size={12} />
+            </span>
           )}
         </div>
       )}
       {/* Mini-Leiste: über der Auswahl (über dem Drehgriff), ohne Platz darüber darunter; beim Ziehen weg */}
       {sb && !cropIt && !gs && !edit && !menu && (() => {
-        const above = sb.y0 * zoom - (rotatable ? 30 : 6) - 34;
+        const above = sb.y0 * zoom - (rotatable ? 42 : 6) - 34;
         return (
           <div data-pedit data-menu role="toolbar" aria-label={T.selection}
             className="absolute z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-sm border border-line bg-surface p-0.5 shadow-raised"
@@ -1488,10 +1497,12 @@ export function PageView(p: PageProps) {
                   style={{
                     left: k.includes("w") ? 0 : k.includes("e") ? "100%" : "50%", top: k.includes("n") ? 0 : k.includes("s") ? "100%" : "50%",
                     cursor: `${HANDLE_CURSOR[k]}-resize`, touchAction: "none",
-                  }} />
+                  }}>
+                  <Hit side={k} size={10} />
+                </span>
               ))}
             </div>
-            <div className="absolute z-10 flex flex-col rounded-xs border border-line bg-surface shadow-raised" style={{ left: x1 * zoom + 8, top: y0 * zoom }}>
+            <div className="absolute z-10 flex flex-col rounded-xs border border-line bg-surface shadow-raised" style={{ left: x1 * zoom + 3 + HIT_PX - 2, top: y0 * zoom }}>
               <span data-fgrip="move" title={T.move} aria-label={T.move} className={`${ICON} cursor-move`} style={{ touchAction: "none" }}><Move size={16} aria-hidden /></span>
               <IconBtn data-pedit icon={Trash} label={T.del} keys="Entf" className={ICON} onClick={() => p.onDeleteField(f.xref)} />
             </div>

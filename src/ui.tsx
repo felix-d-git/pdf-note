@@ -227,3 +227,18 @@ export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.c
 }
 
 export const FIELD = "rounded-xs border border-line bg-sunken px-2 py-1 text-ink";
+
+/** Kleinste Greiffläche eines Griffs (px) */
+export const HIT_PX = 24;
+
+/**
+ * Unsichtbare Trefferfläche über einem sichtbaren Griff (Kantenlänge `size`, `border` px Rand). `side` = Richtung(en) nach außen
+ * ("n", "se" …): dorthin wächst die Fläche, nach innen nie über den sichtbaren Griff hinaus – kleine Objekte bleiben greifbar.
+ */
+export function Hit({ side, size, border = 1 }: { side: string; size: number; border?: number }) {
+  // Abstände zählen ab dem Innenrand, daher `border` dazu
+  const out = -(HIT_PX - size + border), mid = -((HIT_PX - size) / 2 + border), flush = -border;
+  const axis = (a: string, b: string) => (side.includes(a) ? [out, flush] : side.includes(b) ? [flush, out] : [mid, mid]);
+  const [top, bottom] = axis("n", "s"), [left, right] = axis("w", "e");
+  return <span data-hit className="absolute" style={{ top, bottom, left, right }} />;
+}
