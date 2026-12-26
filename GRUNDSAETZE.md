@@ -12,6 +12,8 @@ Geschrieben wird nur die PDF, die der Nutzer speichert, und die App-Einstellunge
 
 Ausnahme im App-Datenordner (`recovery`): Zwischensicherung ungespeicherter Änderungen, beim Speichern/Schließen gelöscht, nie für verschlüsselte PDFs.
 
+Ausnahme Texterkennung: Kann Tesseract den Installationspfad nicht lesen (Umlaut, Komma), liegt eine Kopie der mitgelieferten Sprachdaten in `pdf-note-tessdata` im Temp-Ordner, sonst in `%ProgramData%` oder `%PUBLIC%`. Sie enthält nichts aus der PDF und bleibt nach der Deinstallation liegen.
+
 → **Spricht das eine Adresse an, die mir nicht gehört? Legt das eine Datei an, die nicht die PDF ist?**
 
 ## 2. Sicher – die PDF ist fremde Eingabe
