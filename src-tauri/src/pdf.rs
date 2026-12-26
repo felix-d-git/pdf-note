@@ -1273,7 +1273,8 @@ fn delete_pages(doc: &mut PdfDocument, pages: &[i32]) -> Result<(), Error> {
     strip_struct(doc, &gone)?;
     // Felder austragen, sonst hielte das Formular Widget samt Wert fest
     for (page, xref) in widgets {
-        crate::form::delete(doc, page, xref).map_err(Error::InvalidArgument)?;
+        // defekte Felder (ohne Feldtyp) kennt MuPDF nicht; ihr Objekt wird unten gelöscht
+        let _ = crate::form::delete(doc, page, xref);
     }
     let mut dead = HashSet::new();
     for &i in pages.iter().rev() {
@@ -2266,6 +2267,19 @@ mod tests {
         let mut d = PdfDocument::new();
         let again = d.add_image(&Image::from_bytes(&out).unwrap()).unwrap();
         assert_eq!(again.get_dict("SMask").unwrap().expect("Transparenz fehlt").read_stream().unwrap(), alpha);
+    }
+
+    #[test]
+    fn seite_mit_defektem_feld_laesst_sich_loeschen() {
+        let pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n\
+             4 0 obj << /Type /Page /Parent 2 0 R /Annots [5 0 R] >> endobj\n\
+             5 0 obj << /Type /Annot /Subtype /Widget /T (x) /V (GEHEIM) /Rect [10 10 50 30] >> endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n";
+        let mut doc = PdfDocument::from_bytes(pdf.as_bytes()).unwrap();
+        page_op(&mut doc, &PageOp::Delete { index: 1 }).unwrap();
+        assert!(!entpackt(&to_bytes(&doc).unwrap()).contains("GEHEIM"));
     }
 
     #[test]
