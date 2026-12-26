@@ -2,8 +2,8 @@
  * Formeln für Markdown-Seiten: TeX → MathJax-SVG (gebündelt, offline) → PDF-Pfadoperatoren.
  * Maße in 1/1000 em, y nach oben, Ursprung = linker Rand auf der Grundlinie (Gegenstück: `Formula` in notebook.rs).
  */
-import type { LiteAdaptor } from "mathjax-full/js/adaptors/liteAdaptor.js";
-import type { LiteElement, LiteNode } from "mathjax-full/js/adaptors/lite/Element.js";
+import type { LiteAdaptor } from "@mathjax/src/js/adaptors/liteAdaptor.js";
+import type { LiteElement, LiteNode } from "@mathjax/src/js/adaptors/lite/Element.js";
 
 export type Formula = { tex: string; display: boolean; w: number; h: number; d: number; ops: string };
 
@@ -55,16 +55,44 @@ let engine: Promise<Engine> | null = null;
 function load(): Promise<Engine> {
   engine ??= (async () => {
     const [{ mathjax }, { TeX }, { SVG }, { liteAdaptor }, { RegisterHTMLHandler }] = await Promise.all([
-      import("mathjax-full/js/mathjax.js"),
-      import("mathjax-full/js/input/tex.js"),
-      import("mathjax-full/js/output/svg.js"),
-      import("mathjax-full/js/adaptors/liteAdaptor.js"),
-      import("mathjax-full/js/handlers/html.js"),
-      import("mathjax-full/js/input/tex/ams/AmsConfiguration.js"),
+      import("@mathjax/src/js/mathjax.js"),
+      import("@mathjax/src/js/input/tex.js"),
+      import("@mathjax/src/js/output/svg.js"),
+      import("@mathjax/src/js/adaptors/liteAdaptor.js"),
+      import("@mathjax/src/js/handlers/html.js"),
+      import("@mathjax/src/js/input/tex/ams/AmsConfiguration.js"),
     ]);
+    // Schriftteile lädt MathJax 4 sonst zur Laufzeit nach → fest gebündelt. Weitere Schriftsysteme (Kyrillisch,
+    // Hebräisch, Braille …) fehlen bewusst → solche Formeln bleiben roh.
+    await Promise.all([
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/accents.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/accents-b-i.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/arrows.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/calligraphic.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/double-struck.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/fraktur.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/latin.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/latin-b.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/latin-i.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/latin-bi.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/marrows.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/math.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/monospace.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/mshapes.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/sans-serif.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/script.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/shapes.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/symbols.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/symbols-b-i.js"),
+      import("@mathjax/mathjax-newcm-font/js/svg/dynamic/variants.js"),
+    ]);
+    mathjax.asyncLoad = () => undefined; // schon importiert, nichts nachzuladen
+    mathjax.asyncIsSynchronous = true;
     const adaptor = liteAdaptor();
     RegisterHTMLHandler(adaptor);
-    const doc = mathjax.document("", { InputJax: new TeX({ packages: ["base", "ams"] }), OutputJax: new SVG({ fontCache: "none" }) });
+    const output = new SVG({ fontCache: "none", linebreaks: { inline: false } });
+    output.font.loadDynamicFilesSync();
+    const doc = mathjax.document("", { InputJax: new TeX({ packages: ["base", "ams"] }), OutputJax: output });
     return { adaptor, convert: (tex, display) => doc.convert(tex, { display }) as LiteElement };
   })();
   return engine;
@@ -193,7 +221,7 @@ function toFormula(e: Engine, tex: string, display: boolean): Formula {
       ops += `${pt(x, y)} m ${pt(x + w, y)} l ${pt(x + w, y + h)} l ${pt(x, y + h)} l h f\n`;
     } else if (kind === "g" || (kind === "svg" && node === svg)) {
       for (const c of a.childNodes(el)) walk(c, mm);
-    } else throw new Error(`nicht unterstützt: ${kind}`); // ponytail: z. B. \text mit Umlauten (<text>) → roh als Code
+    } else throw new Error(`nicht unterstützt: ${kind}`); // z. B. Zeichen ohne Glyph (<text>) → roh als Code
   };
   walk(svg, [1, 0, 0, 1, 0, 0]);
   return { tex, display, w: vw, h: -vy, d: vh + vy, ops: ops.trim() };

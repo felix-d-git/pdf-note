@@ -18,7 +18,7 @@ Versionen in den Tabellen nur als Hauptversion (bei `0.x` die Minor-Stufe), dami
 | React, React DOM | 19.x | MIT | UI |
 | lucide-react (Lucide Contributors; teils aus Feather, MIT) | 1.x | ISC | Icons, lokal gebündelt (nur genutzte Icons per Tree-Shaking) |
 | Zod | 4.x | MIT | Validierung an Grenzen |
-| MathJax (`mathjax-full`, MathJax Consortium), inkl. MathJax-TeX-Schriftdaten | 3.2.2 | Apache-2.0 | Formeln auf Markdown-Seiten: TeX → SVG → PDF-Pfade, lokal gebündelt (nur TeX-Eingabe, SVG-Ausgabe, base+ams; Abhängigkeiten speech-rule-engine/mhchemparser/mj-context-menu nicht gebündelt) |
+| MathJax (`@mathjax/src`, MathJax Consortium) mit Schriftdaten `@mathjax/mathjax-newcm-font` (New Computer Modern) | 4.x | Apache-2.0 | Formeln auf Markdown-Seiten: TeX → SVG → PDF-Pfade, lokal gebündelt (nur TeX-Eingabe, SVG-Ausgabe, base+ams; Abhängigkeiten speech-rule-engine/mhchemparser/mj-context-menu nicht gebündelt) |
 | Tailwind CSS (Tailwind Labs, Inc.) | 4.x | MIT | Styles; Preflight- und Utility-CSS steckt im ausgelieferten Stylesheet (Lizenztext `tailwindcss-LICENSE.txt`) |
 | Manrope (Mikhail Sharanda), Paket `@fontsource-variable/manrope` | 6.x | SIL OFL 1.1 | UI-Schrift, lokal gebündelt |
 | IBM Plex Mono (IBM), Paket `@fontsource/ibm-plex-mono` | 6.x | SIL OFL 1.1 | Mono-Schrift, lokal gebündelt |
@@ -84,7 +84,7 @@ Vollständige Liste mit exakten Versionen und Lizenztexten: `THIRD-PARTY-LICENSE
 
 ### Weitere gebündelte npm-Pakete (transitiv)
 
-`scheduler` 0.x (MIT, Meta – Teil von React DOM); `tslib` (0BSD, Microsoft – in `@tauri-apps/api` eingebettet). `@tauri-apps/plugin-dialog` enthält nur `LICENSE.spdx`; sein Lizenztext (MIT OR Apache-2.0) ist derselbe wie bei `@tauri-apps/api` und beim Rust-Crate `tauri-plugin-dialog` (`rust-crates.html`). Die `mathjax-full`-Abhängigkeiten `speech-rule-engine`, `mhchemparser`, `mj-context-menu`, `@xmldom/xmldom`, `commander`, `wicked-good-xpath`, `esm` landen nicht im `dist`-Bundle (geprüft am Vite-Build).
+`scheduler` 0.x (MIT, Meta – Teil von React DOM); `tslib` (0BSD, Microsoft – in `@tauri-apps/api` eingebettet). `@tauri-apps/plugin-dialog` enthält nur `LICENSE.spdx`; sein Lizenztext (MIT OR Apache-2.0) ist derselbe wie bei `@tauri-apps/api` und beim Rust-Crate `tauri-plugin-dialog` (`rust-crates.html`). Die `@mathjax/src`-Abhängigkeiten `speech-rule-engine`, `mhchemparser`, `mj-context-menu` und deren Unterabhängigkeiten landen nicht im `dist`-Bundle (geprüft am Vite-Build).
 
 ### Übernommene Formeln und Code-Idiome (im eigenen Quelltext)
 
