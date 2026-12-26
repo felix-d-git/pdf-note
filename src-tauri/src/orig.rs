@@ -428,8 +428,8 @@ fn drop_unused(doc: &PdfDocument, index: i32, s: &[u8], gone: &[Vec<u8>]) -> Res
 
 /// Seite bei App-Höhe `y` zerschneiden und um `dy` weiße Fläche verlängern: Inhalt unterhalb und fremde Annotationen
 /// darunter rücken mit. Originalinhalt wird ein Formular-XObject, zweimal gezeichnet (oben geklippt, unten verschoben).
-// ponytail: danach ist Ebene 1 ein Block (Objekte/Text nicht mehr einzeln bearbeitbar), Link-Ziele in den verschobenen
-// Bereich bleiben stehen – Upgrade: Content-Stream je Objekt teilen statt kapseln.
+// Sprungziele dorthin rücken ebenfalls mit.
+// ponytail: danach ist Ebene 1 ein Block (Objekte/Text nicht mehr einzeln bearbeitbar) – Upgrade: Content-Stream je Objekt teilen statt kapseln.
 pub(crate) fn space(doc: &mut PdfDocument, index: i32, y: f32, dy: f32) -> Result<(), String> {
     let err = |e: Error| e.to_string();
     let page = doc.load_pdf_page(index).map_err(err)?;
@@ -488,6 +488,8 @@ pub(crate) fn space(doc: &mut PdfDocument, index: i32, y: f32, dy: f32) -> Resul
         obj.dict_delete(k).map_err(err)?;
     }
 
+    shift_dests(doc, &obj, &m, y, (tx, ty)).map_err(err)?;
+
     // Annotationen mit Oberkante ab `y` verschieben (alle Koordinaten-Arrays sind x/y-Paare)
     let Some(annots) = obj.get_dict("Annots").map_err(err)? else { return Ok(()) };
     let shift = |a: &mut PdfObject| -> Result<(), Error> {
@@ -517,6 +519,96 @@ pub(crate) fn space(doc: &mut PdfDocument, index: i32, y: f32, dy: f32) -> Resul
             for j in 0..ink.len().map_err(err)? as i32 {
                 if let Some(mut s) = ink.get_array(j).map_err(err)? {
                     shift(&mut s).map_err(err)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Sprungziele (Links, Lesezeichen, benannte Ziele, Öffnen-Aktion) auf Seite `page` ab App-Höhe `y` um `t` verschieben.
+fn shift_dests(doc: &PdfDocument, page: &PdfObject, m: &Matrix, y: f32, t: (f32, f32)) -> Result<(), Error> {
+    let mut found = Vec::new();
+    let catalog = doc.catalog()?;
+    // Link, Lesezeichen: `/Dest` oder GoTo-Aktion
+    let of = |o: &PdfObject, found: &mut Vec<PdfObject>| -> Result<(), Error> {
+        found.extend(o.get_dict("Dest")?);
+        if let Some(a) = o.get_dict("A")? {
+            found.extend(a.get_dict("D")?);
+        }
+        Ok(())
+    };
+    for i in 0..doc.page_count()? {
+        let Some(annots) = doc.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in 0..annots.len()? as i32 {
+            if let Some(a) = annots.get_array(j)? {
+                of(&a, &mut found)?;
+            }
+        }
+    }
+    for (_, node) in crate::notebook::nodes(doc)? {
+        of(&node, &mut found)?;
+    }
+    found.extend(catalog.get_dict("OpenAction")?);
+    if let Some(d) = catalog.get_dict("Dests")? {
+        for i in 0..d.dict_len()? as i32 {
+            found.extend(d.get_dict_val(i)?);
+        }
+    }
+    let mut tree: Vec<PdfObject> = catalog.get_dict("Names")?.map(|n| n.get_dict("Dests")).transpose()?.flatten().into_iter().collect();
+    let mut seen = HashSet::new();
+    while let Some(n) = tree.pop() {
+        if n.is_indirect()? && !seen.insert(n.as_indirect()?) {
+            continue;
+        }
+        if let Some(k) = n.get_dict("Kids")? {
+            for i in 0..k.len()? as i32 {
+                tree.extend(k.get_array(i)?);
+            }
+        }
+        if let Some(k) = n.get_dict("Names")? {
+            for i in (1..k.len()? as i32).step_by(2) {
+                found.extend(k.get_array(i)?);
+            }
+        }
+    }
+
+    let page = page.as_indirect()?;
+    let mut done = HashSet::new();
+    for mut d in found {
+        if d.is_dict()? {
+            let Some(inner) = d.get_dict("D")? else { continue };
+            d = inner;
+        }
+        // dasselbe Array kann mehrfach erreichbar sein → nur einmal verschieben
+        if !d.is_array()? || (d.is_indirect()? && !done.insert(d.as_indirect()?)) {
+            continue;
+        }
+        let Some(first) = d.get_array(0)? else { continue };
+        if !first.is_indirect()? || first.as_indirect()? != page {
+            continue;
+        }
+        let kind = d.get_array(1)?.map(|k| k.as_name()).transpose()?.unwrap_or_default();
+        // Stellen der x- und y-Werte je Zielart
+        let (xs, ys): (&[i32], &[i32]) = match kind.as_slice() {
+            b"XYZ" => (&[2], &[3]),
+            b"FitH" | b"FitBH" => (&[], &[2]),
+            b"FitR" => (&[2, 4], &[3, 5]),
+            _ => continue,
+        };
+        let num = |d: &PdfObject, i: i32| -> Result<Option<f32>, Error> {
+            Ok(d.get_array(i)?.filter(|v| v.is_number().unwrap_or(false)).map(|v| v.as_float()).transpose()?)
+        };
+        let Some(top) = num(&d, ys[ys.len() - 1])? else { continue };
+        let left = xs.first().map(|&i| num(&d, i)).transpose()?.flatten().unwrap_or(0.0);
+        // Rundung: das Ziel genau auf der Schnittlinie rückt mit
+        if m.transform_xy(left, top).1 < y - 0.01 {
+            continue;
+        }
+        for (ks, by) in [(xs, t.0), (ys, t.1)] {
+            for &k in ks {
+                if let Some(v) = num(&d, k)?.filter(|_| by != 0.0) {
+                    d.array_put(k, PdfObject::new_real(v + by)?)?;
                 }
             }
         }
@@ -1034,6 +1126,26 @@ mod tests {
         assert_eq!(boxes(&d, 1).unwrap().len(), 1);
         assert!(entpackt(&d).contains("GEHEIMBILD"));
         assert!(d.find_page(0).unwrap().get_dict_inheritable("Resources").unwrap().unwrap().get_dict("XObject").unwrap().unwrap().get_dict("A").unwrap().is_none());
+    }
+
+    #[test]
+    fn platz_einfuegen_schiebt_sprungziele_mit() {
+        // Schnitt bei App-y 50 (PDF 50): Ziele bei PDF 18 rücken um 40 mit, bei 78 bleiben sie
+        let pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /Dests << /alt [3 0 R /XYZ 0 18 0] >> /Names << /Dests << /Kids [8 0 R] >> >> /OpenAction [3 0 R /FitR 0 10 50 18] /Outlines 6 0 R >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >> endobj\n\
+             4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Annots [5 0 R] >> endobj\n\
+             5 0 obj << /Type /Annot /Subtype /Link /Rect [0 0 9 9] /Dest 9 0 R >> endobj\n\
+             6 0 obj << /Type /Outlines /First 7 0 R /Last 7 0 R /Count 1 >> endobj\n\
+             7 0 obj << /Title (K) /Parent 6 0 R /A << /S /GoTo /D [3 0 R /FitH 18] >> >> endobj\n\
+             8 0 obj << /Names [(neu) << /D 9 0 R >> (oben) [3 0 R /XYZ 0 78 0]] >> endobj\n\
+             9 0 obj [3 0 R /XYZ null 18 null] endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n";
+        let mut d = PdfDocument::from_bytes(pdf.as_bytes()).unwrap();
+        space(&mut d, 0, 50.0, 40.0).unwrap();
+        let t = entpackt(&d);
+        assert_eq!(t.matches("/XYZ 0 -22 0").count(), 1, "{t}");
+        assert!(t.contains("/XYZ null -22 null") && t.contains("/FitH -22") && t.contains("/FitR 0 -30 50 -22") && t.contains("/XYZ 0 78 0"), "{t}");
     }
 
     #[test]
