@@ -202,3 +202,11 @@ test("#68 Sitzung wiederherstellen: vorhandene Tabs kommen zurück, fehlende Dat
   expect(all("[role=tab]").map((t) => t.textContent)).toEqual(["a.pdf"]);
   expect(byLabel(T.missing("weg.pdf"))).not.toBeNull();
 });
+
+test("Trennleiste im Split View: 24 px Greiffläche, sichtbar 8 px, links kaum über die Bildlaufleiste", async () => {
+  await openFile("C:\\x\\a.pdf");
+  await click(byLabel(T.split));
+  const hit = byLabel(T.divider).querySelector<HTMLElement>("[data-hit]")?.style;
+  expect(8 - parseFloat(hit?.left ?? "0") - parseFloat(hit?.right ?? "0")).toBeGreaterThanOrEqual(24);
+  expect(parseFloat(hit?.left ?? "0")).toBeGreaterThanOrEqual(-4);
+});

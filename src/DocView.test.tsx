@@ -41,11 +41,13 @@ const key = (k: string, ctrlKey = false) => act(() => void window.dispatchEvent(
 let root: Root;
 let host: HTMLDivElement;
 const apis = new Map<string, DocApi>();
+const savedAs = vi.fn();
+const dirty = vi.fn();
 const mount = (items: Item[] = [], encrypted = false) => {
   const init: Snap = { items, rev: 0, sizes: [[600, 800]], encrypted };
   root = createRoot(host);
   act(() => root.render(<DocView id={1} view="1" path="a.pdf" init={init} visible active marked={false} settings={DEFAULT_SETTINGS} style={{}}
-    apis={apis} sideOpen={false} onSide={() => {}} onDirty={() => {}} onFocus={() => {}} />));
+    apis={apis} sideOpen={false} onSide={() => {}} onDirty={dirty} onSavedAs={savedAs} onFocus={() => {}} />));
 };
 
 beforeEach(() => {
@@ -233,7 +235,7 @@ test("#67 wiederhergestellter Stand ist ungespeichert; Speichern bei geändertem
   root = createRoot(host);
   const init: Snap = { items: [stroke(1)], rev: 0, sizes: [[600, 800]], restored: true };
   act(() => root.render(<DocView id={1} view="1" path="a.pdf" init={init} visible active marked={false} settings={DEFAULT_SETTINGS} style={{}}
-    apis={apis} sideOpen={false} onSide={() => {}} onDirty={() => {}} onFocus={() => {}} />));
+    apis={apis} sideOpen={false} onSide={() => {}} onDirty={dirty} onSavedAs={savedAs} onFocus={() => {}} />));
   const p = apis.get("1")?.save().catch(() => "abgebrochen");
   await tick();
   const c = sent("save_pdf").at(-1);
@@ -356,4 +358,70 @@ test("#68 fehlgeschlagene Seitenoperation: Meldung, Objekte und Stand bleiben", 
   expect(host.textContent).toContain(T.pageOpFailed("kaputt"));
   expect(page.p.items).toHaveLength(1);
   expect(await apis.get("1")?.leave()).toBe(false);
+});
+
+test("Suche offen: nach Objekt-Änderung und Undo wird neu gesucht, die Trefferstelle bleibt", async () => {
+  const label = (id: number, y: number): Item => ({ ...stroke(id), kind: "text", text: "Haus", points: [[10, y, 0.5], [60, y + 10, 0.5]] });
+  mount([label(1, 10), label(2, 100), label(3, 200)]);
+  const later = () => act(async () => void (await new Promise((r) => setTimeout(r, 400))));
+  const status = () => host.querySelector('[role="status"].font-mono')?.textContent;
+  key("f", true);
+  const input = host.querySelector<HTMLInputElement>(`input[aria-label="${T.search}"]`) as HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "haus");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => input.form?.requestSubmit());
+  await answer("search", []);
+  act(() => input.form?.requestSubmit());
+  expect(status()).toBe("2/3");
+  act(() => page.p.onSelect(0, [1]));
+  key("Delete");
+  await later();
+  await answer("search", []);
+  expect(status()).toBe("1/2");
+  key("z", true);
+  await later();
+  await answer("search", []);
+  expect(status()).toBe("2/3");
+  // Suche zu → nichts tun
+  press(T.searchClose);
+  const n = sent("search").length;
+  act(() => page.p.onSelect(0, [2]));
+  key("Delete");
+  await later();
+  expect(sent("search")).toHaveLength(n);
+});
+
+test("Speichern unter: Dokument gehört zur neuen Datei und ist gespeichert; spätere Änderungen und Export nicht", async () => {
+  savedAs.mockClear();
+  mount([], true);
+  const lock = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${T.encrypt}"]`);
+  const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text);
+  const saveAs = async (target: string, flat: boolean, meanwhile?: () => void) => {
+    vi.mocked(saveDialog).mockResolvedValueOnce(target);
+    press(T.saveAs);
+    if (lock()?.getAttribute("aria-pressed") === "true") act(() => lock()?.click());
+    if (flat) press(T.burnIn);
+    act(() => button(T.chooseTarget)?.click());
+    await tick();
+    meanwhile?.();
+    await answer("save_pdf", !flat);
+  };
+  act(() => page.p.onAdd(stroke(5)));
+  await saveAs("flach.pdf", true);
+  expect(sent("save_pdf")).toHaveLength(1);
+  expect(savedAs).not.toHaveBeenCalled();
+  expect(dirty).toHaveBeenLastCalledWith(1, true);
+  await saveAs("b.pdf", false);
+  expect(savedAs).toHaveBeenLastCalledWith(1, "b.pdf");
+  expect(dirty).toHaveBeenLastCalledWith(1, false);
+  // die neue Datei ist unverschlüsselt → nicht mehr vorbelegt
+  press(T.saveAs);
+  expect(lock()?.getAttribute("aria-pressed")).toBe("false");
+  expect(host.textContent).not.toContain(T.plainCopy);
+  act(() => button(T.cancel)?.click());
+  await saveAs("c.pdf", false, () => act(() => page.p.onAdd(stroke(6))));
+  expect(savedAs).toHaveBeenLastCalledWith(1, "c.pdf");
+  expect(dirty).toHaveBeenLastCalledWith(1, true);
 });

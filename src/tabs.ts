@@ -100,3 +100,6 @@ export const pickDoc = (s: Tabs, id: number, p: Pane): Tabs => toPane(s, id, p, 
 
 /** Split View: der erste Maus-/Touchpad-Klick in die inaktive Hälfte aktiviert sie nur; Stift und Finger wirken sofort. */
 export const onlyActivates = (active: boolean, pointerType: string) => !active && pointerType === "mouse";
+
+/** „Speichern unter“: der Tab gehört ab jetzt zur Datei `path`. */
+export const setPath = (s: Tabs, id: number, path: string): Tabs => ({ ...s, tabs: s.tabs.map((t) => (t.id === id ? { ...t, path } : t)) });

@@ -46,6 +46,13 @@ const WHEEL_MS = 150;
 let pageClip = false;
 const SearchHit = z.object({ page: z.number().int(), rect: z.array(z.number()).length(4) });
 type SearchHit = z.infer<typeof SearchHit>;
+const SEARCH_AGAIN_MS = 300;
+/** Index in `hits`, der der bisherigen Stelle `old` entspricht: der erste ab dort, sonst der letzte */
+const samePlace = (hits: SearchHit[], old?: SearchHit) => {
+  if (!old) return hits.length ? 0 : -1;
+  const i = hits.findIndex((h) => h.page > old.page || (h.page === old.page && (h.rect[1] ?? 0) >= (old.rect[1] ?? 0)));
+  return i < 0 ? hits.length - 1 : i;
+};
 const NO_HITS: Hit[] = [];
 /** Backend-Ereignis je erkannter Seite */
 const OcrProgress = z.object({ id: z.number().int(), done: z.number().int().nonnegative(), total: z.number().int().positive() });
@@ -63,7 +70,8 @@ export interface Snap {
   restored?: boolean;
 }
 interface History { list: Snap[]; at: number }
-interface DocState { hist: History; saved: Snap; version: number; q: Queue }
+/** `encrypted` = die Datei, zu der das Dokument gerade gehört, ist passwortgeschützt */
+interface DocState { hist: History; saved: Snap; version: number; q: Queue; encrypted: boolean }
 const top = (h: History) => h.list[h.at] ?? EMPTY;
 const HISTORY_MAX = 200;
 const EMPTY: Snap = { items: [], rev: 0, sizes: [] };
@@ -151,15 +159,17 @@ export interface DocApi {
  * Ein offenes Dokument mit eigenem Undo, Zoom, Scroll und Werkzeug. Bleibt gemountet, solange der Tab offen ist;
  * Seitenbilder plant render.ts (sichtbar ± `preload`, versteckt ± `preloadHidden`, Speichergrenze).
  */
-export function DocView({ id, view, path, init, start, visible, active, marked, settings, style, apis, sideOpen, onSide, onDirty, onFocus }: {
+export function DocView({ id, view, path, init, start, visible, active, marked, settings, style, apis, sideOpen, onSide, onDirty, onSavedAs, onFocus }: {
   /** `start` = Ansicht aus der letzten Sitzung, sonst Seitenbreite */
   id: number; view: string; path: string; init: Snap; start?: DocStart; visible: boolean; active: boolean; marked: boolean; settings: Settings;
   style: CSSProperties; apis: Map<string, DocApi>; sideOpen: boolean; onSide: () => void;
   onDirty: (id: number, dirty: boolean) => void; onFocus: () => void;
+  /** „Speichern unter“: das Dokument gehört jetzt zur Datei `path` */
+  onSavedAs: (id: number, path: string) => void;
 }) {
   // Undo, Speicherstand, Seitenstand und Warteschlange teilt sich jede Ansicht dieses Dokuments (gleiche PDF in beiden Hälften)
-  const [doc, setDoc] = useDoc(id, (): DocState => ({ hist: { list: [init], at: 0 }, saved: init.restored ? { ...init } : init, version: 0, q: newQueue() }));
-  const { hist, saved, version } = doc;
+  const [doc, setDoc] = useDoc(id, (): DocState => ({ hist: { list: [init], at: 0 }, saved: init.restored ? { ...init } : init, version: 0, q: newQueue(), encrypted: !!init.encrypted }));
+  const { hist, saved, version, encrypted } = doc;
   const setHist = (f: (h: History) => History) => setDoc((d) => ({ ...d, hist: f(d.hist) }));
   const setSaved = (s: Snap) => setDoc((d) => ({ ...d, saved: s }));
   const setVersion = (f: (v: number) => number) => setDoc((d) => ({ ...d, version: f(d.version) }));
@@ -217,7 +227,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   const [error, setError] = useState<string>();
   const closeError = useCallback(() => setError(undefined), []);
   /** Suche: `null` = zu; Treffer gelten nur für den Stand `v`, `done` = zuletzt gesuchter Begriff */
-  const [find, setFind] = useState<{ q: string; done: string | null; hits: SearchHit[]; at: number; v: number } | null>(null);
+  const [find, setFind] = useState<{ q: string; done: string | null; hits: SearchHit[]; at: number; v: number; of?: Item[] } | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   /** Link-Werkzeug: gezogener Quell-Bereich, wartet auf Klick ins Ziel */
   const [linkFrom, setLinkFrom] = useState<{ page: number; rect: [number, number, number, number] }>();
@@ -389,9 +399,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   }
 
   /** Geschütztes Original: Verschlüsseln vorbelegt, das Passwort wird neu eingegeben */
-  const openSaveAs = (error?: string) => setSaveDlg({ flat: false, encrypt: !!init.encrypted, pw: "", pw2: "", error });
+  const openSaveAs = (error?: string) => setSaveDlg({ flat: false, encrypt: encrypted, pw: "", pw2: "", error });
 
-  /** Speichern unter: neue Datei, optional eingebrannt und/oder mit Passwort. Weitergearbeitet wird an der offenen PDF. */
+  /** Speichern unter: neue Datei, optional mit Passwort; der Tab wechselt dorthin. Eingebrannt = Export, der Tab bleibt. */
   async function saveAs() {
     const q = peek()?.q;
     if (!q || !saveDlg) return;
@@ -408,8 +418,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     try {
       await run(q, async () => {
         const s = top(peek()?.hist ?? hist);
-        // `true`: wiederhergestellt ohne passendes Original, die Kopie ist der gespeicherte Stand
-        if (await invoke("save_pdf", { id, items: inkOrder(s.items).map(toData), target, flat, force: false, password: encrypt ? pw : null }) === true) setSaved(s);
+        // `true`: das Backend gehört jetzt zur neuen Datei; gespeichert ist `s`, spätere Änderungen bleiben offen
+        if (await invoke("save_pdf", { id, items: inkOrder(s.items).map(toData), target, flat, force: false, password: encrypt ? pw : null }) === true) {
+          for (const l of [1, 2, 3] as const) setLayerLocked(target, l, locks.includes(l));
+          setDoc((d) => ({ ...d, saved: s, encrypted: encrypt }));
+          onSavedAs(id, target);
+        }
       });
       setSaveDlg(undefined);
       setError(undefined);
@@ -728,8 +742,8 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     el.scrollTo({ top: el.scrollTop + pg.getBoundingClientRect().top - el.getBoundingClientRect().top + y * zoom - el.clientHeight / 3 });
   }
 
-  /** Volltextsuche ohne Index: PDF-Text im Backend, eigene Textfelder hier. */
-  async function search(q: string) {
+  /** Volltextsuche ohne Index: PDF-Text im Backend, eigene Textfelder hier. `keep` = Nachsuchen: Stelle halten, nicht scrollen. */
+  async function search(q: string, keep = false) {
     const t = q.trim();
     if (!t) return setFind({ q, done: q, hits: [], at: -1, v: version });
     try {
@@ -741,7 +755,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         return { page: it.page, rect: [b.x0, b.y0, b.x1, b.y1] };
       });
       const hits = [...pdf, ...own].sort((a, b) => a.page - b.page || (a.rect[1] ?? 0) - (b.rect[1] ?? 0));
-      setFind({ q, done: q, hits, at: hits.length ? 0 : -1, v: version });
+      const res = { done: q, hits, at: hits.length ? 0 : -1, v: version, of: items };
+      if (keep) {
+        // inzwischen geschlossen oder neu gesucht → verwerfen; getippter, noch nicht gesuchter Begriff bleibt
+        return setFind((f) => (f && f.done === q ? { ...f, ...res, at: samePlace(hits, f.hits[f.at]) } : f));
+      }
+      setFind({ q, ...res });
       if (hits[0]) goTo(hits[0].page, hits[0].rect[1]);
     } catch (e) {
       setError(T.searchFailed(errText(e)));
@@ -761,7 +780,15 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     if (find.done !== find.q || find.v !== version) void search(find.q);
     else step(d);
   };
-  // Treffer passen nach Seitenoperation/Undo nicht mehr → ausblenden; nach Objekt-Änderungen bleiben sie stehen (ponytail)
+  // offene Suche nach Änderungen (Objekte, Seiten, Undo) entprellt wiederholen
+  const stale = !!find?.done?.trim() && (find.v !== version || find.of !== items);
+  useEffect(() => {
+    const q = find?.done;
+    if (!stale || !q) return;
+    const t = setTimeout(() => void search(q, true), SEARCH_AGAIN_MS);
+    return () => clearTimeout(t);
+  }, [stale, find?.done, items, version]); // eslint-disable-line react-hooks/exhaustive-deps -- `search` liest genau diesen Stand
+  // bis dahin: nach Seitenoperation/Undo passen die Treffer nicht mehr → ausblenden
   const hits = find && find.v === version ? find.hits : [];
 
   /** Neue Objekte hinzufügen, auswählen, Lasso auf ihrer Ebene aktiv → gleich verschiebbar. */
@@ -1656,7 +1683,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               <IconBtn icon={Lock} label={T.encrypt} aria-pressed={saveDlg.encrypt} className={btn + on(saveDlg.encrypt)}
                 onClick={() => setSaveDlg({ ...saveDlg, encrypt: !saveDlg.encrypt, error: undefined })} />
             </div>
-            {init.encrypted && !saveDlg.encrypt && <div role="alert" className="font-semibold text-red-400">{T.plainCopy}</div>}
+            {encrypted && !saveDlg.encrypt && <div role="alert" className="font-semibold text-red-400">{T.plainCopy}</div>}
             {saveDlg.encrypt && <>
               <input type="password" autoFocus aria-label={T.password} placeholder={T.password} className={FIELD} value={saveDlg.pw}
                 onChange={(e) => setSaveDlg({ ...saveDlg, pw: e.target.value, error: undefined })} />

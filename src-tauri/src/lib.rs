@@ -27,6 +27,9 @@ pub struct Open {
     stamp: Option<FileStamp>,
     /// Öffnen-Passwort der Datei: nur im RAM, Strg+S verschlüsselt damit wieder (nie gespeichert/geloggt).
     password: Option<String>,
+    /// per „Speichern unter“ ohne Passwort abgelegt → Strg+S schreibt unverschlüsselt (das Dokument im RAM
+    /// kennt sonst noch die Verschlüsselung der alten Datei)
+    plain: bool,
     /// Zählt jede Änderung am Arbeitsdokument (Operation, Undo/Redo): OCR verwirft sonst veraltete Ergebnisse.
     edits: u64,
     /// Undo-Stände fielen weg (`cut`) und das wurde schon gemeldet (`told`).
@@ -91,7 +94,7 @@ impl Open {
         let _ = std::fs::remove_file(pdf::tmp_path(&path));
         let n = doc.page_count().map_err(|e| e.to_string())?;
         let items = pdf::take_own(&doc, 0..n).map_err(|e| e.to_string())?;
-        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password, edits: 0, cut: false, told: false, backup: None, saves: 0, secret, detached: false };
+        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password, edits: 0, cut: false, told: false, backup: None, saves: 0, secret, detached: false, plain: false };
         let sizes = open.sizes()?;
         Ok((open, PageState { sizes, rev: 0, inserted: 0, items, warning: None }))
     }
@@ -99,6 +102,8 @@ impl Open {
     /// Kopie des Arbeitsdokuments + Objekte atomar schreiben. Ohne `target` in die offene PDF.
     /// Wurde die offene PDF seit dem Öffnen/Speichern extern geändert → `EXTERN_CHANGED`, außer `force`.
     /// Offene Datei: bleibt so verschlüsselt wie geöffnet. Anderes Ziel: AES-256 mit `password`, ohne → unverschlüsselt.
+    /// Anderes Ziel ohne `flat` = „Speichern unter“: das Dokument gehört danach zur neuen Datei, die alte bleibt wie
+    /// sie ist. Mit `flat` ein Export: am offenen Dokument ändert sich nichts.
     pub fn save(&mut self, items: &[pdf::Item], target: Option<&std::path::Path>, flat: bool, force: bool, password: Option<&str>) -> Result<(), String> {
         let own = target.is_none_or(|t| same_file(t, &self.path));
         // flach über die offene Datei: eigene Objekte wären danach doppelt (eingebrannt + bearbeitbar);
@@ -114,6 +119,7 @@ impl Open {
         }
         let crypt = match (own, &self.password, password) {
             (true, Some(pw), _) => pdf::Crypt::Aes256(pw),
+            (true, None, _) if self.plain => pdf::Crypt::None,
             (true, None, _) => pdf::Crypt::Keep,
             (false, _, Some(pw)) => pdf::Crypt::Aes256(pw),
             (false, _, None) => pdf::Crypt::None,
@@ -124,14 +130,18 @@ impl Open {
             let _ = std::fs::remove_file(pdf::tmp_path(dest));
             Err("INTERNER_FEHLER_SPEICHERN".into())
         })?;
-        if own {
-            self.stamp = file_stamp(&self.path);
+        if flat {
+            return Ok(());
         }
-        self.secret |= password.is_some();
-        // wiederhergestellt ohne Original: eine vollständige Kopie zählt als Speichern
-        if own || password.is_some() || (self.detached && !flat) {
-            self.drop_backup();
+        if let Some(t) = target.filter(|_| !own) {
+            self.path = t.to_path_buf();
+            self.password = password.map(str::to_owned);
+            self.plain = password.is_none();
+            self.secret = password.is_some();
+            self.detached = false;
         }
+        self.stamp = file_stamp(&self.path);
+        self.drop_backup();
         Ok(())
     }
 
@@ -333,7 +343,7 @@ async fn markdown_preview(w: tauri::State<'_, Worker>, source: String, formulas:
     .map(Response::new)
 }
 
-/// „Speichern unter" schreibt nach `target`, gearbeitet wird weiter an der offenen PDF.
+/// `true`: das Dokument gehört jetzt zu `target` („Speichern unter“, siehe `Open::save`).
 #[tauri::command]
 async fn save_pdf(
     w: tauri::State<'_, Worker>,
@@ -350,8 +360,7 @@ async fn save_pdf(
         }
         let o = doc(d, id)?;
         o.save(&items, target.as_deref(), flat, force, password.as_deref())?;
-        // `true`: die Kopie gilt als gespeicherter Stand (wiederhergestellt ohne Original)
-        Ok(o.detached && target.is_some() && !flat)
+        Ok(target.is_some() && !flat)
     })
     .await
 }
@@ -365,6 +374,8 @@ async fn backup(w: &Worker, dir: PathBuf, id: u32, items: Vec<pdf::Item>) -> Res
                 return Ok(None);
             }
             let bytes = match o.snaps.get(o.rev).and_then(Option::as_ref) {
+                // Schnappschüsse tragen noch die alte Verschlüsselung → so wäre die Sicherung nicht zu öffnen
+                _ if o.plain => pdf::write(&o.doc, pdf::Crypt::None)?.into(),
                 Some(b) => b.clone(),
                 None => pdf::to_bytes(&o.doc)?,
             };
@@ -830,6 +841,38 @@ mod tests {
         for p in [plain, enc, dec] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    /// „Speichern unter“ wechselt auf die neue Datei samt Passwortzustand; „Einbrennen“ ist nur ein Export.
+    #[test]
+    fn speichern_unter_wechselt_datei() {
+        let dir = std::env::temp_dir().join(format!("pdf-note-unit-saveas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let [a, b, c, flat] = ["a.pdf", "b.pdf", "c.pdf", "flat.pdf"].map(|n| dir.join(n));
+        pdf::save_atomic(&pdf_at(&a), &a, pdf::Crypt::Aes256("alt")).unwrap();
+        let before = std::fs::read(&a).unwrap();
+        let (mut open, _) = Open::open(a.clone(), Some("alt".into())).unwrap();
+        open.save(&[item()], Some(&flat), true, false, None).unwrap();
+        assert_eq!(open.path, a, "Export wechselt nicht");
+        open.save(&[item()], Some(&b), false, false, None).unwrap();
+        assert_eq!(open.path, b);
+        let exported = std::fs::read(&flat).unwrap();
+        // Strg+S geht in die neue Datei und bleibt dort unverschlüsselt, auch nach Undo
+        open.page_op(&pdf::PageOp::Rotate { index: 0 }).unwrap();
+        open.load(0).unwrap();
+        open.save(&[item()], None, false, false, None).unwrap();
+        assert!(!pdf::open_with(&b, None).unwrap().1 && !encrypted(&pdf::open(&b).unwrap()));
+        assert_eq!(std::fs::read(&a).unwrap(), before, "Original unverändert");
+        assert_eq!(std::fs::read(&flat).unwrap(), exported);
+        // mit Passwort: Strg+S verschlüsselt damit wieder; Änderungsüberwachung gilt für die neue Datei
+        open.save(&[], Some(&c), false, false, Some("neu")).unwrap();
+        open.save(&[], None, false, false, None).unwrap();
+        assert_eq!(pdf::open(&c).err().as_deref(), Some(pdf::NEED_PASSWORD));
+        assert!(open.secret && pdf::open_with(&c, Some("neu")).unwrap().1);
+        pdf_at(&c);
+        assert_eq!(open.save(&[], None, false, false, None), Err(EXTERN_CHANGED.into()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn pdf_at(path: &Path) -> PdfDocument {
