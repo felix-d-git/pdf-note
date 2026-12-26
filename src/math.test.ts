@@ -31,6 +31,10 @@ describe("math", () => {
     expect(await formulas("ohne")).toEqual([]);
   }, 30_000); // MathJax-Start dauert unter paralleler Last > 5 s
 
+  it("findet Inline-Formeln über einen Zitat-Zeilenumbruch", () => {
+    expect(extract("> Summe $a +\n> b$ hier").map((x) => x.tex)).toContain("a + b");
+  });
+
   it("setzt Bruch, Wurzel, Matrix, \\mathbb, Symbole und \\text mit Umlauten als Pfade", async () => {
     const tex = [
       "\\frac{1}{2}", "\\sqrt{x^2+1}", "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}","\\mathbb{R} \\mathcal{L} \\mathfrak{g}",

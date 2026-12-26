@@ -9,12 +9,12 @@ export type Formula = { tex: string; display: boolean; w: number; h: number; d: 
 
 /**
  * Alle Formel-Kandidaten im Quelltext – Obermenge dessen, was notebook.rs als Formel liest (Blockregeln identisch).
- * ponytail: Inline-Formeln über Zitat-Zeilengrenzen (`> `) passen nicht zusammen → dort roh als Code.
  */
 export function extract(src: string): { tex: string; display: boolean }[] {
   const out: { tex: string; display: boolean }[] = [];
   const lines = src.split(/\r?\n/);
-  const flat = lines.map((l) => l.trim()).join(" ");
+  // ohne Zitat-`>`, wie notebook.rs die Zeilen eines Zitats zusammensetzt
+  const flat = lines.map((l) => l.trim().replace(/^>/, "").trim()).join(" ");
   for (let i = flat.indexOf("$"); i >= 0; i = flat.indexOf("$", i + 1)) {
     const j = flat.indexOf("$", i + 1);
     if (j < 0) break;
