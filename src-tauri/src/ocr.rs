@@ -117,7 +117,13 @@ fn verified(orig: &Path, copy: &Path) -> std::io::Result<std::fs::File> {
     if let Ok(Some(f)) = open() {
         return Ok(f);
     }
-    std::fs::write(copy, &want)?;
+    // neu anlegen statt überschreiben: `copy` könnte ein untergeschobener Link auf eine fremde Datei sein
+    if let Err(e) = std::fs::remove_file(copy) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e);
+        }
+    }
+    std::io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).create_new(true).open(copy)?, &want)?;
     open()?.ok_or_else(|| std::io::ErrorKind::InvalidData.into())
 }
 
@@ -287,6 +293,20 @@ fn embed(doc: &mut PdfDocument, index: i32, words: &[Word]) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kopie_schreibt_nicht_durch_links() {
+        let d = std::env::temp_dir().join(format!("pdfnote-link-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (orig, fremd, copy) = (d.join("orig"), d.join("fremd"), d.join("copy"));
+        std::fs::write(&orig, "daten").unwrap();
+        std::fs::write(&fremd, "wichtig").unwrap();
+        std::fs::hard_link(&fremd, &copy).unwrap();
+        drop(verified(&orig, &copy).unwrap());
+        assert_eq!(std::fs::read_to_string(&fremd).unwrap(), "wichtig");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "daten");
+        std::fs::remove_dir_all(d).unwrap();
+    }
     use mupdf::{Colorspace, Image, Size};
 
     #[test]
