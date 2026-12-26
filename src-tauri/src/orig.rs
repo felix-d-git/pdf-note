@@ -771,7 +771,7 @@ fn redact_copies(doc: &mut PdfDocument, index: i32, rects: &[[f32; 4]], depth: u
         return Ok(());
     }
     if depth >= MAX_NESTED {
-        return Err("SCHWAERZEN_NICHT_MOEGLICH".into());
+        return Err("SEITE_NICHT_BEARBEITBAR".into());
     }
     let b = page.bounds().map_err(err)?;
     let to_pdf = mul(&page.ctm().map_err(err)?, &Matrix::new_translate(-b.x0, -b.y0)).invert().ok_or("SEITE_NICHT_UMKEHRBAR")?;
@@ -787,7 +787,7 @@ fn redact_copies(doc: &mut PdfDocument, index: i32, rects: &[[f32; 4]], depth: u
         for a in &areas {
             let c = Rect::new(a.x0.max(clip.x0), a.y0.max(clip.y0), a.x1.min(clip.x1), a.y1.min(clip.y1));
             if c.x1 > c.x0 && c.y1 > c.y0 {
-                let inv = ctm.invert().ok_or("SCHWAERZEN_NICHT_MOEGLICH")?;
+                let inv = ctm.invert().ok_or("SEITE_NICHT_BEARBEITBAR")?;
                 src.push(bounds(&[(c.x0, c.y0), (c.x1, c.y0), (c.x0, c.y1), (c.x1, c.y1)], &inv, 0.0));
             }
         }
@@ -812,7 +812,7 @@ fn redact_copies(doc: &mut PdfDocument, index: i32, rects: &[[f32; 4]], depth: u
 /// Neues Formular = `form` ohne den Inhalt in `areas` (Formularraum). Geschwärzt wird auf einer Hilfsseite.
 fn redact_form(doc: &mut PdfDocument, form: &PdfObject, areas: &[Rect], depth: usize) -> Result<PdfObject, String> {
     let err = |e: Error| e.to_string();
-    let bad = || "SCHWAERZEN_NICHT_MOEGLICH".to_string();
+    let bad = || "SEITE_NICHT_BEARBEITBAR".to_string();
     let bbox = form.get_dict("BBox").map_err(err)?.ok_or_else(bad)?;
     let body = form.read_stream().map_err(err)?;
     let at = doc.page_count().map_err(err)?;
