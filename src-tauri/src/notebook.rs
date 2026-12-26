@@ -937,7 +937,7 @@ const MAX_WALK: usize = 20_000;
 /// Gliederung samt Knoten-Objekten in Dokumentreihenfolge. Selbst gelaufen statt `doc.outlines()`: MuPDF
 /// steigt dort unbegrenzt rekursiv ab (Stacküberlauf bei kaputten/bösartigen Dateien). Hier eigener Stapel,
 /// jedes Objekt nur einmal (Zyklen).
-fn nodes(doc: &PdfDocument) -> Result<Vec<(Mark, PdfObject)>, Error> {
+pub(crate) fn nodes(doc: &PdfDocument) -> Result<Vec<(Mark, PdfObject)>, Error> {
     let mut out = Vec::new();
     let Some(root) = doc.catalog()?.get_dict("Outlines")? else { return Ok(out) };
     let count = doc.page_count()?;
