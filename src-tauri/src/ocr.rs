@@ -40,7 +40,7 @@ fn plain(p: &Path) -> PathBuf {
 }
 
 /// Tesseract liest die Sprachdaten mit `fopen` (ANSI-Codepage) → Umlaute im Installationspfad über den
-/// 8.3-Kurznamen umgehen. Sind Kurznamen auf dem Laufwerk abgeschaltet, bleibt der Pfad wie er ist.
+/// 8.3-Kurznamen umgehen. Sind Kurznamen auf dem Laufwerk abgeschaltet, bleibt der Pfad wie er ist (→ `usable_dir`).
 #[cfg(windows)]
 fn ascii(p: PathBuf) -> PathBuf {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -61,6 +61,64 @@ fn ascii(p: PathBuf) -> PathBuf {
 #[cfg(not(windows))]
 fn ascii(p: PathBuf) -> PathBuf {
     p
+}
+
+const LANGS: [&str; 2] = ["deu.traineddata", "eng.traineddata"];
+
+/// Für Tesseract brauchbar: ASCII (`fopen`) und ohne Komma (trennt die OCR-Optionen).
+fn usable(p: &Path) -> bool {
+    p.to_str().is_some_and(|s| s.is_ascii() && !s.contains(','))
+}
+
+/// Ordner mit den Sprachdaten, den Tesseract öffnen kann: der Installationsordner selbst, sonst eine Kopie im ersten
+/// passenden Ordner aus `bases`. Die Kopien liegen evtl. in Ordnern, in die auch andere Benutzer schreiben dürfen →
+/// Inhalt gegen das Original vergleichen und bis zum Ende der Erkennung gegen Schreiben sperren (zurückgegebene Handles).
+fn usable_dir(datadir: &Path, bases: &[PathBuf]) -> Result<(PathBuf, Vec<std::fs::File>), String> {
+    let dir = ascii(plain(datadir));
+    if !LANGS.iter().all(|f| dir.join(f).is_file()) {
+        return Err("OCR_DATEN_FEHLEN".into());
+    }
+    if usable(&dir) {
+        return Ok((dir, Vec::new()));
+    }
+    for base in bases {
+        let copy = plain(base).join("pdf-note-tessdata");
+        if std::fs::create_dir_all(&copy).is_err() {
+            continue;
+        }
+        let copy = ascii(copy);
+        if !usable(&copy) {
+            continue;
+        }
+        if let Ok(locks) = LANGS.iter().map(|f| verified(&dir.join(f), &copy.join(f))).collect() {
+            return Ok((copy, locks));
+        }
+    }
+    Err("OCR_PFAD_UNBRAUCHBAR".into())
+}
+
+/// `copy` auf den Inhalt von `orig` bringen und zum Lesen öffnen, ohne Schreiben/Löschen durch andere zuzulassen.
+fn verified(orig: &Path, copy: &Path) -> std::io::Result<std::fs::File> {
+    use std::io::Read;
+    let want = std::fs::read(orig)?;
+    let open = || -> std::io::Result<Option<std::fs::File>> {
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 1); // FILE_SHARE_READ
+        let mut f = o.open(copy)?;
+        if f.metadata()?.len() != want.len() as u64 {
+            return Ok(None);
+        }
+        let mut have = Vec::with_capacity(want.len());
+        f.read_to_end(&mut have)?;
+        Ok((have == want).then_some(f))
+    };
+    if let Ok(Some(f)) = open() {
+        return Ok(f);
+    }
+    std::fs::write(copy, &want)?;
+    open()?.ok_or_else(|| std::io::ErrorKind::InvalidData.into())
 }
 
 /// Zwischendatei, die auch bei Fehler/Panik verschwindet.
@@ -103,11 +161,8 @@ pub struct Word {
 /// Seite rendern + erkennen. MuPDF bietet OCR nur als Dokument-Writer → Wegwerf-PDF im Temp-Ordner (nicht neben
 /// der PDF), sofort wieder gelöscht; deren unsichtbarer Text liefert Wörter samt Lage.
 fn recognize(doc: &PdfDocument, index: i32, datadir: &Path, tmpdir: &Path) -> Result<Vec<Word>, String> {
-    let dir = ascii(plain(datadir));
-    let dir_s = dir.to_str().filter(|s| !s.contains(',')).ok_or("OCR_PFAD_UNBRAUCHBAR")?;
-    if !dir.join("deu.traineddata").is_file() {
-        return Err("OCR_DATEN_FEHLEN".into());
-    }
+    // Temp zuerst; liegt er selbst unter einem Benutzernamen mit Umlaut, die gemeinsamen Ordner
+    let bases: Vec<PathBuf> = std::iter::once(tmpdir.to_path_buf()).chain(["ProgramData", "PUBLIC"].iter().filter_map(std::env::var_os).map(PathBuf::from)).collect();
     let page = doc.load_page(index).map_err(err)?;
     let b = page.bounds().map_err(err)?;
     // eigener Name je Aufruf: Windows (Virenscanner/Indexer) hält frisch geschriebene Dateien kurz fest
@@ -117,6 +172,9 @@ fn recognize(doc: &PdfDocument, index: i32, datadir: &Path, tmpdir: &Path) -> Re
     // MuPDF erlaubt Leptonica nur in einem Thread zugleich (in der App der PDF-Thread; parallele Tests sonst Fehler)
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // erst unter der Sperre: parallele Aufrufe überschrieben sich sonst die Kopie
+    let (dir, _locks) = usable_dir(datadir, &bases)?;
+    let dir_s = dir.to_str().ok_or("OCR_PFAD_UNBRAUCHBAR")?;
     let res = (|| -> Result<Vec<Word>, Error> {
         {
             let opts = format!("ocr-language=deu+eng,ocr-datadir={dir_s},resolution={DPI},compression=flate");
@@ -256,6 +314,44 @@ mod tests {
         assert!(words.iter().any(|w| w.text.contains("4711")));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "Zwischendatei bleibt nicht liegen");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Komma im Installationspfad (trennt die OCR-Optionen) → Kopie der Sprachdaten, Erkennung läuft.
+    #[test]
+    fn ocr_mit_komma_im_pfad() {
+        let root = std::env::temp_dir().join(format!("pdf-note-unit-komma-{}", std::process::id()));
+        let dir = root.join("Ä, b");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in LANGS {
+            std::fs::copy(datadir().join(f), dir.join(f)).unwrap();
+        }
+        let mut src = PdfDocument::new();
+        crate::notebook::render(&mut src, 0, "# Rechnung 4711", true, &[]).unwrap();
+        let words = recognize(&src, 0, &dir, &root).unwrap();
+        assert!(words.iter().any(|w| w.text.contains("4711")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Fremder Inhalt in der Kopie (gleiche Größe) wird nicht benutzt, sondern ersetzt.
+    #[test]
+    fn manipulierte_sprachdaten_werden_ersetzt() {
+        let root = std::env::temp_dir().join(format!("pdf-note-unit-kopie-{}", std::process::id()));
+        let dir = root.join("a,b");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in LANGS {
+            std::fs::write(dir.join(f), b"original").unwrap();
+        }
+        let bases = [root.clone()];
+        let (copy, locks) = usable_dir(&dir, &bases).unwrap();
+        assert!(usable(&copy));
+        #[cfg(windows)]
+        assert!(std::fs::write(copy.join(LANGS[0]), b"x").is_err(), "während der Nutzung gesperrt");
+        drop(locks);
+        std::fs::write(copy.join(LANGS[0]), b"gefaelsc").unwrap();
+        let (copy, _locks) = usable_dir(&dir, &bases).unwrap();
+        assert_eq!(std::fs::read(copy.join(LANGS[0])).unwrap(), b"original");
+        drop(_locks);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
