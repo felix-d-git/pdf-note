@@ -122,6 +122,10 @@ pub fn set(doc: &mut PdfDocument, page: i32, xref: i32, value: &str) -> Result<(
 
 /// MuPDF stellt bei Radiogruppen nur den angeklickten Knopf um: `/AS` der Geschwister nachziehen.
 fn sync_group(widget: &PdfObject, value: &str) -> Result<(), Error> {
+    // eigener Name = eigenes Feld: die Geschwister unter „Parent" sind dann andere Felder („a.b", „a.c")
+    if widget.get_dict("T")?.is_some() {
+        return Ok(());
+    }
     let Some(group) = widget.get_dict("Parent")? else { return Ok(()) };
     let Some(kids) = group.get_dict("Kids")? else { return Ok(()) };
     for i in 0..kids.len()? as i32 {
@@ -390,6 +394,33 @@ mod tests {
         // Gruppe teilt den Wert: beide Knöpfe melden „B"
         assert!(fs.iter().filter(|f| f.kind == "radio").all(|f| f.value == "B"));
         assert_eq!(fs.iter().find(|f| f.kind == "list").unwrap().value, "b");
+    }
+
+    /// Kästchen „a.b" und „a.c" teilen nur den Namensanfang, nicht den Zustand.
+    #[test]
+    fn nachbarkaestchen_bleiben() {
+        let kid = |t: &str, x: i32| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /T ({t}) /Parent 4 0 R /Rect [{x} 170 {} 180] /V /Yes /AS /Yes \
+                 /AP << /N << /Yes 9 0 R /Off 9 0 R >> >> >> endobj\n",
+                x + 10
+            )
+        };
+        let pdf = format!(
+            "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R] >> endobj\n\
+             4 0 obj << /T (a) /Kids [5 0 R 6 0 R] >> endobj\n5 0 obj {}6 0 obj {}\
+             9 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >> stream\n\nendstream endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n",
+            kid("b", 10),
+            kid("c", 30)
+        );
+        let mut doc = PdfDocument::from_bytes(pdf.as_bytes()).unwrap();
+        set(&mut doc, 0, 5, "Off").unwrap();
+        let state = |x: i32| doc.load_pdf_page(0).unwrap().load_widget(x).unwrap().unwrap().annotation().object().get_dict("AS").unwrap().unwrap();
+        assert_eq!(state(5).as_name().unwrap(), "Off".as_bytes());
+        assert_eq!(state(6).as_name().unwrap(), "Yes".as_bytes());
     }
 
     #[test]
