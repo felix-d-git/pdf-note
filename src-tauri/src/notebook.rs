@@ -11,7 +11,7 @@ use std::path::Path;
 /// Marked-Content-Tag für festen Seiteninhalt (Vorlage, Markdown-Satz): nicht als Original-Objekt wählbar.
 pub const FIXED: &str = "PDFNoteFix";
 /// Seiten-Dictionary-Schlüssel mit dem Markdown-Quelltext; vorhanden = Markdown-Seite.
-const MD_KEY: &str = "PDFNoteMD";
+pub(crate) const MD_KEY: &str = "PDFNoteMD";
 const MD_LIMIT: usize = 200_000;
 const MAX_HEIGHT: f32 = 14_400.0; // PDF-Grenze für Seitenlänge (200 inch)
 const MM: f32 = 72.0 / 25.4;
@@ -956,7 +956,7 @@ const MAX_WALK: usize = 20_000;
 /// Gliederung samt Knoten-Objekten in Dokumentreihenfolge. Selbst gelaufen statt `doc.outlines()`: MuPDF
 /// steigt dort unbegrenzt rekursiv ab (Stacküberlauf bei kaputten/bösartigen Dateien). Hier eigener Stapel,
 /// jedes Objekt nur einmal (Zyklen).
-fn nodes(doc: &PdfDocument) -> Result<Vec<(Mark, PdfObject)>, Error> {
+pub(crate) fn nodes(doc: &PdfDocument) -> Result<Vec<(Mark, PdfObject)>, Error> {
     let mut out = Vec::new();
     let Some(root) = doc.catalog()?.get_dict("Outlines")? else { return Ok(out) };
     let count = doc.page_count()?;
