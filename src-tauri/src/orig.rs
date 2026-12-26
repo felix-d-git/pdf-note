@@ -321,6 +321,11 @@ pub fn edit(doc: &mut PdfDocument, index: i32, edits: &[Edit]) -> Result<(), Str
         };
         todo.push((f, m));
     }
+    let gone: Vec<Vec<u8>> = todo
+        .iter()
+        .filter(|(f, m)| m.is_none() && s[f.start..f.end].ends_with(b"Do"))
+        .filter_map(|(f, _)| draws(&s[f.start..f.end]).pop().map(|d| d.0))
+        .collect();
     // von hinten nach vorn, damit die Byte-Positionen davor gültig bleiben
     todo.sort_by_key(|(f, _)| std::cmp::Reverse(f.start));
     // kaputter Stream kann verschachtelte Bereiche liefern → nicht schneiden
@@ -340,6 +345,84 @@ pub fn edit(doc: &mut PdfDocument, index: i32, edits: &[Edit]) -> Result<(), Str
     // neuer Stream statt Überschreiben: Streams können zwischen Seiten geteilt sein; der alte fällt beim Speichern weg
     let stream = doc.add_stream(&mupdf::Buffer::from_bytes(&s).map_err(err)?, None, false).map_err(err)?;
     page.object().dict_put("Contents", stream).map_err(err)?;
+    if todo_deletes(edits) {
+        page.object().dict_delete("Thumb").map_err(err)?; // Vorschaubild zeigte das Gelöschte weiter
+    }
+    drop_unused(doc, index, &s, &gone).map_err(err)
+}
+
+fn todo_deletes(edits: &[Edit]) -> bool {
+    edits.iter().any(|e| e.matrix.is_none())
+}
+
+/// Von einem Stream gezeichnete XObjects (Objektnummern), auch über Formulare; ohne eigene Ressourcen erben sie `res`.
+fn drawn(res: &Option<PdfObject>, s: &[u8], out: &mut HashSet<i32>) -> Result<(), Error> {
+    let Some(xobjects) = res.as_ref().map(|r| r.get_dict("XObject")).transpose()?.flatten() else { return Ok(()) };
+    for (name, ..) in draws(s) {
+        let Some(x) = xobjects.get_dict(String::from_utf8_lossy(&name).as_ref())? else { continue };
+        // `insert` bricht auch Zyklen ab
+        if x.is_indirect()? && out.insert(x.as_indirect()?) && x.get_dict("Subtype")?.is_some_and(|t| t.as_name().is_ok_and(|t| t == b"Form")) {
+            let own = x.get_dict("Resources")?.or_else(|| res.clone());
+            drawn(&own, &x.read_stream()?, out)?;
+        }
+    }
+    Ok(())
+}
+
+/// Nach dem Löschen: XObjects, die die Seite nicht mehr zeichnet, aus ihren Ressourcen nehmen – sonst blieben die
+/// Bilddaten in der Datei. Zeichnet sie keine Seite mehr, auch aus allen geteilten und geerbten Ressourcen.
+fn drop_unused(doc: &PdfDocument, index: i32, s: &[u8], gone: &[Vec<u8>]) -> Result<(), Error> {
+    let mut obj = doc.find_page(index)?;
+    let res = obj.get_dict_inheritable("Resources")?;
+    let Some(res) = res else { return Ok(()) };
+    let Some(xobjects) = res.get_dict("XObject")? else { return Ok(()) };
+    let mut here = HashSet::new();
+    drawn(&Some(res.clone()), s, &mut here)?;
+    let mut unused = Vec::new();
+    for name in gone {
+        let name = String::from_utf8_lossy(name).into_owned();
+        if let Some(x) = xobjects.get_dict(name.as_str())? {
+            if x.is_indirect()? && !here.contains(&x.as_indirect()?) {
+                unused.push((name, x.as_indirect()?));
+            }
+        }
+    }
+    if unused.is_empty() {
+        return Ok(());
+    }
+    // die eigene Seite bekommt Kopien: Ressourcen anderer Seiten bleiben unberührt
+    let mut xobjects = xobjects.copy_dict()?;
+    for (name, _) in &unused {
+        xobjects.dict_delete(name.as_str())?;
+    }
+    let mut res = res.copy_dict()?;
+    res.dict_put("XObject", xobjects)?;
+    obj.dict_put("Resources", res)?;
+
+    let mut used = HashSet::new();
+    for i in 0..doc.page_count()? {
+        let page = doc.load_pdf_page(i)?;
+        drawn(&page.object().get_dict_inheritable("Resources")?, &contents(&page)?, &mut used)?;
+    }
+    let dead: HashSet<i32> = unused.into_iter().map(|u| u.1).filter(|n| !used.contains(n)).collect();
+    if dead.is_empty() {
+        return Ok(());
+    }
+    for i in 0..doc.page_count()? {
+        let mut node = Some(doc.find_page(i)?);
+        for _ in 0..64 {
+            let Some(n) = node else { break };
+            if let Some(mut x) = n.get_dict("Resources")?.map(|r| r.get_dict("XObject")).transpose()?.flatten() {
+                for k in (0..x.dict_len()? as i32).rev() {
+                    let (Some(key), Some(v)) = (x.get_dict_key(k)?, x.get_dict_val(k)?) else { continue };
+                    if v.is_indirect()? && dead.contains(&v.as_indirect()?) {
+                        x.dict_delete(String::from_utf8_lossy(&key.as_name()?).as_ref())?;
+                    }
+                }
+            }
+            node = n.get_dict("Parent")?;
+        }
+    }
     Ok(())
 }
 
@@ -452,6 +535,7 @@ pub(crate) fn redact(doc: &mut PdfDocument, index: i32, rect: [f32; 4]) -> Resul
     let err = |e: Error| e.to_string();
     remove_annots(doc, index, rect).map_err(err)?;
     redact_page(doc, index, &[rect], 0)?;
+    doc.find_page(index).map_err(err)?.dict_delete("Thumb").map_err(err)?;
     // eine Markdown-Seite trägt ihren Quelltext mit – der enthielte das Geschwärzte weiter
     doc.find_page(index).map_err(err)?.dict_delete(crate::notebook::MD_KEY).map_err(err)
 }
@@ -919,6 +1003,37 @@ mod tests {
         assert!(t.contains("BLEIBT"), "{t}");
         assert_eq!(d.load_pdf_page(0).unwrap().annotations().count(), 1);
         assert_eq!(d.load_pdf_page(1).unwrap().widgets().count(), 0);
+    }
+
+    #[test]
+    fn geloeschtes_bild_bleibt_nicht_in_den_ressourcen() {
+        // Ressourcen vom Seitenbaum geerbt; Seite 2 zeichnet `seite2`
+        let doc = |seite2: &str| {
+            let pdf = format!(
+                "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+                 2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /Resources << /XObject << /A 7 0 R >> >> >> endobj\n\
+                 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R /Thumb 7 0 R >> endobj\n\
+                 4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 6 0 R >> endobj\n\
+                 5 0 obj << /Length 20 >> stream\nq 9 0 0 9 0 0 cm /A Do Q\nendstream endobj\n\
+                 6 0 obj << /Length 8 >> stream\n{seite2}\nendstream endobj\n\
+                 7 0 obj << /Type /XObject /Subtype /Image /Width 10 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 10 >> stream\nGEHEIMBILD\nendstream endobj\n\
+                 trailer << /Root 1 0 R >>\n%%EOF\n"
+            );
+            PdfDocument::from_bytes(pdf.as_bytes()).unwrap()
+        };
+        let weg = [Edit { index: 0, matrix: None }];
+        let mut d = doc("0 0 m n");
+        assert!(entpackt(&d).contains("GEHEIMBILD"));
+        edit(&mut d, 0, &weg).unwrap();
+        let t = entpackt(&d);
+        assert!(!t.contains("GEHEIMBILD"), "{t}");
+
+        // auf Seite 2 benutzt: dort bleibt es
+        let mut d = doc("/A Do");
+        edit(&mut d, 0, &weg).unwrap();
+        assert_eq!(boxes(&d, 1).unwrap().len(), 1);
+        assert!(entpackt(&d).contains("GEHEIMBILD"));
+        assert!(d.find_page(0).unwrap().get_dict_inheritable("Resources").unwrap().unwrap().get_dict("XObject").unwrap().unwrap().get_dict("A").unwrap().is_none());
     }
 
     #[test]
