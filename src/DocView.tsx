@@ -70,7 +70,8 @@ export interface Snap {
   restored?: boolean;
 }
 interface History { list: Snap[]; at: number }
-interface DocState { hist: History; saved: Snap; version: number; q: Queue }
+/** `encrypted` = die Datei, zu der das Dokument gerade gehört, ist passwortgeschützt */
+interface DocState { hist: History; saved: Snap; version: number; q: Queue; encrypted: boolean }
 const top = (h: History) => h.list[h.at] ?? EMPTY;
 const HISTORY_MAX = 200;
 const EMPTY: Snap = { items: [], rev: 0, sizes: [] };
@@ -158,15 +159,17 @@ export interface DocApi {
  * Ein offenes Dokument mit eigenem Undo, Zoom, Scroll und Werkzeug. Bleibt gemountet, solange der Tab offen ist;
  * Seitenbilder plant render.ts (sichtbar ± `preload`, versteckt ± `preloadHidden`, Speichergrenze).
  */
-export function DocView({ id, view, path, init, start, visible, active, marked, settings, style, apis, sideOpen, onSide, onDirty, onFocus }: {
+export function DocView({ id, view, path, init, start, visible, active, marked, settings, style, apis, sideOpen, onSide, onDirty, onSavedAs, onFocus }: {
   /** `start` = Ansicht aus der letzten Sitzung, sonst Seitenbreite */
   id: number; view: string; path: string; init: Snap; start?: DocStart; visible: boolean; active: boolean; marked: boolean; settings: Settings;
   style: CSSProperties; apis: Map<string, DocApi>; sideOpen: boolean; onSide: () => void;
   onDirty: (id: number, dirty: boolean) => void; onFocus: () => void;
+  /** „Speichern unter“: das Dokument gehört jetzt zur Datei `path` */
+  onSavedAs: (id: number, path: string) => void;
 }) {
   // Undo, Speicherstand, Seitenstand und Warteschlange teilt sich jede Ansicht dieses Dokuments (gleiche PDF in beiden Hälften)
-  const [doc, setDoc] = useDoc(id, (): DocState => ({ hist: { list: [init], at: 0 }, saved: init.restored ? { ...init } : init, version: 0, q: newQueue() }));
-  const { hist, saved, version } = doc;
+  const [doc, setDoc] = useDoc(id, (): DocState => ({ hist: { list: [init], at: 0 }, saved: init.restored ? { ...init } : init, version: 0, q: newQueue(), encrypted: !!init.encrypted }));
+  const { hist, saved, version, encrypted } = doc;
   const setHist = (f: (h: History) => History) => setDoc((d) => ({ ...d, hist: f(d.hist) }));
   const setSaved = (s: Snap) => setDoc((d) => ({ ...d, saved: s }));
   const setVersion = (f: (v: number) => number) => setDoc((d) => ({ ...d, version: f(d.version) }));
@@ -396,9 +399,9 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   }
 
   /** Geschütztes Original: Verschlüsseln vorbelegt, das Passwort wird neu eingegeben */
-  const openSaveAs = (error?: string) => setSaveDlg({ flat: false, encrypt: !!init.encrypted, pw: "", pw2: "", error });
+  const openSaveAs = (error?: string) => setSaveDlg({ flat: false, encrypt: encrypted, pw: "", pw2: "", error });
 
-  /** Speichern unter: neue Datei, optional eingebrannt und/oder mit Passwort. Weitergearbeitet wird an der offenen PDF. */
+  /** Speichern unter: neue Datei, optional mit Passwort; der Tab wechselt dorthin. Eingebrannt = Export, der Tab bleibt. */
   async function saveAs() {
     const q = peek()?.q;
     if (!q || !saveDlg) return;
@@ -415,8 +418,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     try {
       await run(q, async () => {
         const s = top(peek()?.hist ?? hist);
-        // `true`: wiederhergestellt ohne passendes Original, die Kopie ist der gespeicherte Stand
-        if (await invoke("save_pdf", { id, items: inkOrder(s.items).map(toData), target, flat, force: false, password: encrypt ? pw : null }) === true) setSaved(s);
+        // `true`: das Backend gehört jetzt zur neuen Datei; gespeichert ist `s`, spätere Änderungen bleiben offen
+        if (await invoke("save_pdf", { id, items: inkOrder(s.items).map(toData), target, flat, force: false, password: encrypt ? pw : null }) === true) {
+          for (const l of [1, 2, 3] as const) setLayerLocked(target, l, locks.includes(l));
+          setDoc((d) => ({ ...d, saved: s, encrypted: encrypt }));
+          onSavedAs(id, target);
+        }
       });
       setSaveDlg(undefined);
       setError(undefined);
@@ -1676,7 +1683,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
               <IconBtn icon={Lock} label={T.encrypt} aria-pressed={saveDlg.encrypt} className={btn + on(saveDlg.encrypt)}
                 onClick={() => setSaveDlg({ ...saveDlg, encrypt: !saveDlg.encrypt, error: undefined })} />
             </div>
-            {init.encrypted && !saveDlg.encrypt && <div role="alert" className="font-semibold text-red-400">{T.plainCopy}</div>}
+            {encrypted && !saveDlg.encrypt && <div role="alert" className="font-semibold text-red-400">{T.plainCopy}</div>}
             {saveDlg.encrypt && <>
               <input type="password" autoFocus aria-label={T.password} placeholder={T.password} className={FIELD} value={saveDlg.pw}
                 onChange={(e) => setSaveDlg({ ...saveDlg, pw: e.target.value, error: undefined })} />

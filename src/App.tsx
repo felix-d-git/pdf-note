@@ -18,7 +18,7 @@ import { addRecent, applyTheme, captureBinding, describe, loadRecent, loadSettin
 import { Offer, RecoveryDialog, useBackup } from "./recovery";
 import { setLimits } from "./render";
 import {
-  activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
+  activeId, closeTab, cycle, EMPTY_TABS, focus, moveTab, openTab, samePath, pickDoc, setDirty, setPath, show, toggleSplit, toPane, viewActive, type Pane, type Tab,
 } from "./tabs";
 import { Tour, tourSeen } from "./tour";
 import { BTN as btn, Dialog, FIELD, IconBtn, Menu, MenuItem, NumField, on, pwProblem, Toast, useEscape, useFit, useOutside, HIT_PX } from "./ui";
@@ -54,6 +54,10 @@ export default function App() {
     storeRecent(n);
     return n;
   });
+  const onSavedAs = useCallback((id: number, path: string) => {
+    setState((s) => setPath(s, id, path));
+    setRecent((x) => addRecent(x, path));
+  }, []);
   const [capture, setCapture] = useState<"lasso" | "eraser">();
   const [error, setError] = useState<string>();
   const closeError = useCallback(() => setError(undefined), []);
@@ -529,6 +533,7 @@ export default function App() {
         sideOpen={sideOpen}
         onSide={toggleSide}
         onDirty={onDirty}
+        onSavedAs={onSavedAs}
         onFocus={() => paneOf(t.id) !== undefined && setState((s) => focus(s, p))}
       />
     );

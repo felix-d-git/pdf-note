@@ -54,8 +54,12 @@ fn speichern_unter_und_strg_s() {
     assert_eq!(std::fs::read(&orig).unwrap(), before, "Original unverändert");
     check(&copy, None, &sizes, &items());
 
-    open.save(&items(), None, false, false, None).unwrap();
-    check(&orig, None, &sizes, &items());
+    // Strg+S schreibt danach in die neue Datei
+    let mut more = items();
+    more.truncate(1);
+    open.save(&more, None, false, false, None).unwrap();
+    check(&copy, None, &sizes, &more);
+    assert_eq!(std::fs::read(&orig).unwrap(), before, "Original unverändert");
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2, "keine Zusatzdatei");
     let _ = std::fs::remove_dir_all(&d);
 }
