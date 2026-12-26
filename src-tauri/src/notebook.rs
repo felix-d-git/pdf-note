@@ -190,11 +190,21 @@ fn separator(row: &[String]) -> Option<Vec<u8>> {
 fn blocks(src: &str) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut code: Option<Vec<String>> = None;
+    // Code-Block innerhalb eines Zitats (`> ```…`)
+    let mut quoted = false;
     let mut math: Option<Vec<String>> = None;
     let tex = |m: Vec<String>| m.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
     // Absatz/Listenpunkt/Zitat/Tabelle kann in der nächsten Zeile weitergehen
     let mut open = false;
     for raw in src.lines() {
+        // im zitierten Code das `>` samt einem Leerzeichen abnehmen; eine Zeile ohne `>` beendet den Block
+        let mut raw = raw;
+        if quoted && code.is_some() {
+            match raw.trim_start().strip_prefix('>') {
+                Some(r) => raw = r.strip_prefix(' ').unwrap_or(r),
+                None => out.push(Block { kind: Kind::Code, text: code.take().unwrap_or_default().join("\n") }),
+            }
+        }
         if let Some(c) = code.as_mut() {
             if raw.trim_start().starts_with("```") {
                 out.push(Block { kind: Kind::Code, text: code.take().unwrap_or_default().join("\n") });
@@ -214,8 +224,10 @@ fn blocks(src: &str) -> Vec<Block> {
             }
             continue;
         }
-        if line.starts_with("```") {
+        let fence = line.strip_prefix('>').map(str::trim_start);
+        if line.starts_with("```") || fence.is_some_and(|q| q.starts_with("```")) {
             code = Some(Vec::new());
+            quoted = fence.is_some();
             open = false;
             continue;
         }
@@ -380,6 +392,13 @@ fn inline(s: &str, base: Style, cx: &mut Cx) -> Vec<Word> {
     for r in runs {
         if r.math.is_some() {
             cur.push(r);
+            continue;
+        }
+        // Code mit Einrückung/Mehrfach-Leerzeichen bleibt am Stück, sonst fielen sie beim Umbruch zusammen
+        // ponytail: so ein Stück wird nicht umbrochen; bei Bedarf wie Code-Blöcke nach Zeichenzahl teilen
+        let text = r.text.replace('\t', "    ");
+        if r.code && text.contains("  ") {
+            cur.push(Piece { text, ..r });
             continue;
         }
         for (n, part) in r.text.split(char::is_whitespace).enumerate() {
@@ -1138,6 +1157,14 @@ mod tests {
         assert_eq!(k[5], (&Kind::Quote, "zitat"));
         assert_eq!(k[6].0, &Kind::Rule);
         assert_eq!(k[7], (&Kind::Code, "  code x"));
+    }
+
+    #[test]
+    fn markdown_leerzeichen_im_code() {
+        let mut d = doc(0);
+        render(&mut d, 0, "`a    b` und\n\n> ```\n>     q   r\n> s\n> ```\n\n> ```\n> offen\nText", true, &[]).unwrap();
+        let t = &crate::pdf::page_texts(&d).unwrap()[0];
+        assert!(t.contains("a    b und") && t.contains("    q   r\ns") && t.contains("offen\n") && !t.contains('`'), "{t:?}");
     }
 
     #[test]
