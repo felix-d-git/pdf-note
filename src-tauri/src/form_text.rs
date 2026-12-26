@@ -128,7 +128,7 @@ fn tokens(line: &str) -> Vec<Tok> {
 
 /// Beschriftung → Feldname: ohne Punkt (Trenner im PDF-Feldnamen), ohne Doppelpunkt am Ende, begrenzt.
 fn clean(s: &str) -> String {
-    let s: String = s.replace('.', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let s: String = s.replace(|c: char| c == '.' || c.is_control(), " ").split_whitespace().collect::<Vec<_>>().join(" ");
     let s: String = s.trim_end_matches([':', ' ']).chars().take(80).collect();
     s.trim().to_string()
 }
@@ -149,7 +149,7 @@ fn label(toks: &mut [Tok], above: &str) {
         let before = last(&text(i.checked_sub(1).and_then(|p| toks.get(p))));
         let after = first(&text(toks.get(i + 1)));
         let Tok::Field(f) = &mut toks[i] else { continue };
-        let fallback = |d: &str| if above.is_empty() { d.to_string() } else { clean(above) };
+        let fallback = |d: &str| or(clean(above), &|| d.to_string());
         match f.ctl {
             Ctl::Radio(_) => {
                 let g = group.get_or_insert_with(|| or(before, &|| fallback("Auswahl")));
@@ -406,9 +406,10 @@ pub fn insert(doc: &mut PdfDocument, at: i32, source: &str) -> Result<OpResult, 
 
     // Umbruch in Zeilen
     let mut fields: Vec<Field> = Vec::new();
+    let mut line_of: Vec<usize> = Vec::new(); // Quellzeile je Feld: eine Radiogruppe je Quellzeile, auch umbrochen
     let mut rows: Vec<Row> = Vec::new();
     let mut gap = 0.0;
-    for s in src {
+    for (line, s) in src.into_iter().enumerate() {
         let mut new = match s {
             Src::Blank => {
                 gap += 10.0;
@@ -429,6 +430,7 @@ pub fn insert(doc: &mut PdfDocument, at: i32, source: &str) -> Result<OpResult, 
                         Tok::Field(f) => {
                             atoms.push((std::mem::take(&mut pre), Atom::Field(fields.len())));
                             fields.push(f);
+                            line_of.push(line);
                         }
                     }
                 }
@@ -470,6 +472,7 @@ pub fn insert(doc: &mut PdfDocument, at: i32, source: &str) -> Result<OpResult, 
         taken.insert(n);
     }
     let total = pages.len() as i32;
+    let mut group: Option<(usize, PdfObject)> = None;
     for (p, rows) in pages.iter().enumerate() {
         let index = at + p as i32;
         if p > 0 {
@@ -478,7 +481,6 @@ pub fn insert(doc: &mut PdfDocument, at: i32, source: &str) -> Result<OpResult, 
         text_ops(doc, index, rows, h, margin, &plain, &head, &mut missing).map_err(err)?;
         // Felder in Lesereihenfolge anlegen = Tab-Reihenfolge
         for (top, row) in rows {
-            let mut group: Option<PdfObject> = None;
             for it in &row.items {
                 let What::Field(k) = it.what else { continue };
                 let f = &fields[k];
@@ -488,11 +490,11 @@ pub fn insert(doc: &mut PdfDocument, at: i32, source: &str) -> Result<OpResult, 
                     _ => [x, *top, x + it.w.max(12.0), top + it.h],
                 };
                 if let Ctl::Radio(checked) = f.ctl {
-                    if group.is_none() {
+                    if group.as_ref().is_none_or(|(l, _)| *l != line_of[k]) {
                         let name = unique(&f.name, &mut taken);
-                        group = Some(radio_group(doc, &name).map_err(err)?);
+                        group = Some((line_of[k], radio_group(doc, &name).map_err(err)?));
                     }
-                    if let Some(g) = &group {
+                    if let Some((_, g)) = &group {
                         radio(doc, index, g, rect, &f.state, checked).map_err(err)?;
                     }
                     continue;
@@ -580,6 +582,8 @@ fn appearance(doc: &mut PdfDocument, content: &str) -> Result<PdfObject, Error> 
 /// Ein Knopf der Gruppe mit eigenem Erscheinungsbild je Zustand (Ein-Zustand = `state`).
 fn radio(doc: &mut PdfDocument, page: i32, group: &PdfObject, [x0, y0, x1, y1]: [f32; 4], state: &str, checked: bool) -> Result<(), Error> {
     let ring = format!("0.6 G 0.8 w {} S\n", circle(5.4));
+    // bei mehreren „(x)“ gilt das erste
+    let checked = checked && group.get_dict("V")?.is_some_and(|v| v.as_name().is_ok_and(|v| v == b"Off"));
     let off = appearance(doc, &ring)?;
     let on = appearance(doc, &format!("{ring}0 g {} f\n", circle(3.0)))?;
     let mut n = doc.new_dict()?;
@@ -599,7 +603,7 @@ fn radio(doc: &mut PdfDocument, page: i32, group: &PdfObject, [x0, y0, x1, y1]: 
     let mut g = group.clone();
     let xref = a.xref()?;
     g.get_dict("Kids")?.ok_or(Error::UnexpectedNullPtr)?.array_push(doc.new_indirect(xref, 0)?)?;
-    if checked && g.get_dict("V")?.is_some_and(|v| v.as_name().is_ok_and(|v| v == b"Off")) {
+    if checked {
         g.dict_put("V", PdfObject::new_name(state)?)?;
     }
     Ok(())
@@ -681,6 +685,19 @@ mod tests {
         let f = all(&d);
         assert_eq!(names(&f), ["a", "Ja", "b", "Nr", "a 2", "g", "g", "Feld", "Nr 2", "Auswahl"]);
         assert_eq!((f[5].on.as_str(), f[6].on.as_str(), f[9].on.as_str()), ("eins", "2", "1"));
+    }
+
+    #[test]
+    fn formular_radiogruppe_umbrochen_und_mehrfach_gewaehlt() {
+        let mut d = doc();
+        let opts: String = (0..12).map(|i| format!("(x) Möglichkeit{i}  ")).collect();
+        insert(&mut d, 1, &format!("Wahl: {opts}\nWahl: ( ) a ( ) b\n.\n___\n:\n( ) c")).unwrap();
+        let d = reopen(&d);
+        let f = all(&d);
+        assert!(f[11].rect[1] > f[0].rect[1] + 10.0, "umbrochen");
+        assert!(f[..12].iter().all(|f| f.name == "Wahl" && f.value == "Möglichkeit0"), "{f:?}");
+        assert_eq!(names(&f[12..]), ["Wahl 2", "Wahl 2", "Feld", "Auswahl"]);
+        assert!(dark(&d, f[0].rect) && f[1..12].iter().all(|f| !dark(&d, f.rect)), "nur ein Punkt");
     }
 
     #[test]
