@@ -385,10 +385,11 @@ pub(crate) fn space(doc: &mut PdfDocument, index: i32, y: f32, dy: f32) -> Resul
     if let Some(r) = obj.get_dict_inheritable("Resources").map_err(err)? {
         form.dict_put("Resources", r).map_err(err)?;
     }
+    form.dict_put(SPACE_KEY, PdfObject::new_bool(true)).map_err(err)?;
     let body = contents(&page).map_err(err)?;
     let x = doc.add_stream(&mupdf::Buffer::from_bytes(&body).map_err(err)?, Some(&form), false).map_err(err)?;
     let mut xo = doc.new_dict().map_err(err)?;
-    xo.dict_put("PNSpace", x).map_err(err)?;
+    xo.dict_put(SPACE_KEY, x).map_err(err)?;
     let mut res = doc.new_dict().map_err(err)?;
     res.dict_put("XObject", xo).map_err(err)?;
     obj.dict_put("Resources", res).map_err(err)?;
@@ -443,18 +444,180 @@ pub(crate) fn space(doc: &mut PdfDocument, index: i32, y: f32, dy: f32) -> Resul
 /// darunter aus dem Seiteninhalt und zeichnet ein schwarzes Rechteck. Beim Speichern (Vollschreiben, garbage) bleibt
 /// vom alten Inhalt nichts in der Datei; rückgängig nur per Undo vor dem Speichern.
 pub(crate) fn redact(doc: &mut PdfDocument, index: i32, rect: [f32; 4]) -> Result<(), String> {
-    let err = |e: Error| e.to_string();
     let [x0, y0, x1, y1] = rect;
     if !(rect.iter().all(|v| v.is_finite()) && x1 > x0 && y1 > y0) {
         return Err("UNGUELTIGER_BEREICH".into());
     }
+    redact_page(doc, index, &[rect], 0)
+}
+
+/// Schlüssel am Formular aus „Platz einfügen“. Bleibt erhalten, auch wenn die Redaction das Formular umbenennt
+/// (ältere Dateien: nur am Namen `PNSpace` erkennbar).
+const SPACE_KEY: &str = "PNSpace";
+const MAX_NESTED: usize = 16;
+
+fn redact_page(doc: &mut PdfDocument, index: i32, rects: &[[f32; 4]], depth: usize) -> Result<(), String> {
+    let err = |e: Error| e.to_string();
+    redact_copies(doc, index, rects, depth)?;
     let mut page = doc.load_pdf_page(index).map_err(err)?;
     // App-Koordinaten = Seitenkoordinaten (nach Drehung) minus Ursprung der Seitenbox
     let b = page.bounds().map_err(err)?;
-    page.add_redact_annotation(Rect::new(x0 + b.x0, y0 + b.y0, x1 + b.x0, y1 + b.y0)).map_err(err)?;
-    let opts = mupdf::pdf::PdfRedactOptions { black_boxes: true, ..mupdf::pdf::PdfRedactOptions::pymupdf_default() };
+    for &[x0, y0, x1, y1] in rects {
+        page.add_redact_annotation(Rect::new(x0 + b.x0, y0 + b.y0, x1 + b.x0, y1 + b.y0)).map_err(err)?;
+    }
+    let opts = mupdf::pdf::PdfRedactOptions { black_boxes: depth == 0, ..mupdf::pdf::PdfRedactOptions::pymupdf_default() };
     page.apply_redactions_with_options(opts).map_err(err)?;
     Ok(())
+}
+
+/// „Platz einfügen“ zeichnet den alten Seiteninhalt als Formular zweimal, jeweils zur Hälfte weggeclippt. MuPDF
+/// schwärzt nur je gezeichnete Kopie, der weggeclippte Teil der anderen behielte den Inhalt. Deshalb zuerst im
+/// Formular selbst schwärzen: an der Stelle, die die sichtbare Kopie dort zeigt (rekursiv bei mehrfachem Platz).
+fn redact_copies(doc: &mut PdfDocument, index: i32, rects: &[[f32; 4]], depth: usize) -> Result<(), String> {
+    let err = |e: Error| e.to_string();
+    let page = doc.load_pdf_page(index).map_err(err)?;
+    let Some(res) = page.object().get_dict_inheritable("Resources").map_err(err)? else { return Ok(()) };
+    let Some(xobjects) = res.get_dict("XObject").map_err(err)? else { return Ok(()) };
+    let mut forms = Vec::new();
+    for i in 0..xobjects.dict_len().map_err(err)? as i32 {
+        let Some(key) = xobjects.get_dict_key(i).map_err(err)? else { continue };
+        let name = key.as_name().map_err(err)?;
+        let Some(x) = xobjects.get_dict_val(i).map_err(err)? else { continue };
+        if name == SPACE_KEY.as_bytes() || x.get_dict(SPACE_KEY).map_err(err)?.is_some() {
+            forms.push((name, x));
+        }
+    }
+    if forms.is_empty() {
+        return Ok(());
+    }
+    if depth >= MAX_NESTED {
+        return Err("SCHWAERZEN_NICHT_MOEGLICH".into());
+    }
+    let b = page.bounds().map_err(err)?;
+    let to_pdf = mul(&page.ctm().map_err(err)?, &Matrix::new_translate(-b.x0, -b.y0)).invert().ok_or("SEITE_NICHT_UMKEHRBAR")?;
+    let areas: Vec<Rect> = rects.iter().map(|&[x0, y0, x1, y1]| bounds(&[(x0, y0), (x1, y0), (x0, y1), (x1, y1)], &to_pdf, 0.0)).collect();
+    let draws = draws(&contents(&page).map_err(err)?);
+    // Bereiche im Koordinatenraum der Formulare, je Kopie auf deren Clip beschränkt. Alle Formulare einer Seite
+    // sind Fassungen desselben alten Inhalts (nach einer Schwärzung je Kopie eines): jeder Bereich gilt für alle.
+    let mut src = Vec::new();
+    for (name, ctm, clip) in &draws {
+        if !forms.iter().any(|f| &f.0 == name) {
+            continue;
+        }
+        for a in &areas {
+            let c = Rect::new(a.x0.max(clip.x0), a.y0.max(clip.y0), a.x1.min(clip.x1), a.y1.min(clip.y1));
+            if c.x1 > c.x0 && c.y1 > c.y0 {
+                let inv = ctm.invert().ok_or("SCHWAERZEN_NICHT_MOEGLICH")?;
+                src.push(bounds(&[(c.x0, c.y0), (c.x1, c.y0), (c.x0, c.y1), (c.x1, c.y1)], &inv, 0.0));
+            }
+        }
+    }
+    if src.is_empty() {
+        return Ok(());
+    }
+    let mut changed = Vec::new();
+    for (name, form) in forms {
+        changed.push((name, redact_form(doc, &form, &src, depth)?));
+    }
+    // Ressourcen kopieren: sie können geteilt oder geerbt sein
+    let mut xobjects = xobjects.copy_dict().map_err(err)?;
+    for (name, form) in changed {
+        xobjects.dict_put(std::str::from_utf8(&name).map_err(|e| e.to_string())?, form).map_err(err)?;
+    }
+    let mut res = res.copy_dict().map_err(err)?;
+    res.dict_put("XObject", xobjects).map_err(err)?;
+    page.object().dict_put("Resources", res).map_err(err)
+}
+
+/// Neues Formular = `form` ohne den Inhalt in `areas` (Formularraum). Geschwärzt wird auf einer Hilfsseite.
+fn redact_form(doc: &mut PdfDocument, form: &PdfObject, areas: &[Rect], depth: usize) -> Result<PdfObject, String> {
+    let err = |e: Error| e.to_string();
+    let bad = || "SCHWAERZEN_NICHT_MOEGLICH".to_string();
+    let bbox = form.get_dict("BBox").map_err(err)?.ok_or_else(bad)?;
+    let body = form.read_stream().map_err(err)?;
+    let at = doc.page_count().map_err(err)?;
+    let page = doc.new_page_at(at, mupdf::Size::new(1.0, 1.0)).map_err(err)?;
+    let mut obj = page.object();
+    obj.dict_put("MediaBox", bbox).map_err(err)?;
+    obj.dict_delete("CropBox").map_err(err)?;
+    if let Some(r) = form.get_dict("Resources").map_err(err)? {
+        obj.dict_put("Resources", r.copy_dict().map_err(err)?).map_err(err)?;
+    }
+    let stream = doc.add_stream(&mupdf::Buffer::from_bytes(&body).map_err(err)?, None, false).map_err(err)?;
+    obj.dict_put("Contents", stream).map_err(err)?;
+
+    let page = doc.load_pdf_page(at).map_err(err)?;
+    let b = page.bounds().map_err(err)?;
+    let m = mul(&page.ctm().map_err(err)?, &Matrix::new_translate(-b.x0, -b.y0));
+    let rects: Vec<[f32; 4]> = areas
+        .iter()
+        .map(|a| {
+            let r = bounds(&[(a.x0, a.y0), (a.x1, a.y0), (a.x0, a.y1), (a.x1, a.y1)], &m, 0.0);
+            [r.x0, r.y0, r.x1, r.y1]
+        })
+        .collect();
+    redact_page(doc, at, &rects, depth + 1)?;
+
+    let page = doc.load_pdf_page(at).map_err(err)?;
+    let body = contents(&page).map_err(err)?;
+    let mut dict = form.resolve().map_err(err)?.ok_or_else(bad)?.copy_dict().map_err(err)?;
+    for k in ["Length", "Filter", "DecodeParms"] {
+        dict.dict_delete(k).map_err(err)?;
+    }
+    if let Some(r) = page.object().get_dict("Resources").map_err(err)? {
+        dict.dict_put("Resources", r).map_err(err)?;
+    }
+    let num = page.object().as_indirect().map_err(err)?;
+    doc.delete_page(at).map_err(err)?;
+    doc.delete_object(num).map_err(err)?;
+    doc.add_stream(&mupdf::Buffer::from_bytes(&body).map_err(err)?, Some(&dict), false).map_err(err)
+}
+
+/// Alle `Do` eines Streams: Name, CTM und Clip-Bereich (Seitenraum, bei schrägen Pfaden deren Hülle).
+fn draws(s: &[u8]) -> Vec<(Vec<u8>, Matrix, Rect)> {
+    let mut ctm = Matrix::IDENTITY;
+    let mut clip = Rect::new(f32::MIN, f32::MIN, f32::MAX, f32::MAX);
+    let mut stack = Vec::new();
+    let (mut path, mut clipping) = (Vec::new(), false);
+    let mut out = Vec::new();
+    for op in ops(s) {
+        let n: Vec<f32> = op.args.iter().filter_map(|a| if let Arg::Num(v) = a { Some(*v) } else { None }).collect();
+        match op.name {
+            b"q" => stack.push((ctm.clone(), clip)),
+            b"Q" => {
+                if let Some(v) = stack.pop() {
+                    (ctm, clip) = v;
+                }
+            }
+            b"cm" => {
+                if let [a, b, c, d, e, f] = n[..] {
+                    ctm = mul(&Matrix::new(a, b, c, d, e, f), &ctm);
+                }
+            }
+            b"m" | b"l" | b"c" | b"v" | b"y" => path.extend(n.chunks_exact(2).map(|p| ctm.transform_xy(p[0], p[1]))),
+            b"re" => {
+                if let [x, y, w, h] = n[..] {
+                    path.extend([(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|(x, y)| ctm.transform_xy(x, y)));
+                }
+            }
+            b"W" | b"W*" => clipping = true,
+            b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
+                if clipping && !path.is_empty() {
+                    let p = bounds(&path, &Matrix::IDENTITY, 0.0);
+                    clip = Rect::new(clip.x0.max(p.x0), clip.y0.max(p.y0), clip.x1.min(p.x1), clip.y1.min(p.y1));
+                }
+                path.clear();
+                clipping = false;
+            }
+            b"Do" => {
+                if let Some(Arg::Name(name)) = op.args.first() {
+                    out.push((name.clone(), ctm.clone(), clip));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -583,6 +746,39 @@ mod tests {
         assert_eq!(crate::pdf::page_sizes(&d).unwrap()[0], [200.0, 150.0]);
         let lines = crate::text::chars(&d, 0).unwrap();
         assert_eq!(lines.iter().filter(|l| l.text.contains("unten")).count(), 1);
+    }
+
+    /// Ganze gespeicherte Datei mit entpackten Streams.
+    fn entpackt(d: &PdfDocument) -> String {
+        let doc = PdfDocument::from_bytes(&crate::pdf::to_bytes(d).unwrap()).unwrap();
+        let mut o = mupdf::pdf::PdfWriteOptions::default();
+        o.set_decompress(true);
+        let mut out = Vec::new();
+        doc.write_to_with_options(&mut out, o).unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn schwaerzen_nach_platz_einfuegen() {
+        // App-y: „oben“ ≈ 20, „mitte“ ≈ 50, „unten“ ≈ 80; Schnitte bei 65 (+40) und 35 (+10)
+        let src = b"BT /Helv 10 Tf 10 78 Td (oben) Tj ET BT /Helv 10 Tf 10 48 Td (mitte) Tj ET BT /Helv 10 Tf 10 18 Td (unten) Tj ET";
+        let mut d = doc_with(src);
+        space(&mut d, 0, 65.0, 40.0).unwrap();
+        space(&mut d, 0, 35.0, 10.0).unwrap();
+        // „unten“ jetzt bei ≈ 130, „mitte“ bei ≈ 60
+        redact(&mut d, 0, [0.0, 120.0, 200.0, 135.0]).unwrap();
+        let t = entpackt(&d);
+        assert!(!t.contains("unten"), "{t}");
+        assert!(t.contains("oben") && t.contains("mitte"), "{t}");
+        // zweite Schwärzung auf derselben Seite (Formulare sind inzwischen umbenannt)
+        redact(&mut d, 0, [0.0, 50.0, 200.0, 65.0]).unwrap();
+        let t = entpackt(&d);
+        assert!(!t.contains("mitte") && !t.contains("unten") && t.contains("oben"), "{t}");
+        let chars = crate::text::chars(&d, 0).unwrap();
+        assert!(chars.iter().any(|l| l.text.contains("oben")), "{chars:?}");
+        redact(&mut d, 0, [0.0, 10.0, 200.0, 25.0]).unwrap();
+        assert!(!entpackt(&d).contains("oben"));
+        assert_eq!(d.page_count().unwrap(), 1);
     }
 
     #[test]
