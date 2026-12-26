@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { flushSync } from "react-dom";
 import {
   ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, LoaderCircle, Maximize, MoveHorizontal, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
-  FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, ListIndentDecrease,
+  FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, ListIndentDecrease, TextCursorInput,
   CheckCheck, PencilRuler, ScanSearch, Ellipsis, ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
   Rows3, Save, ScanText, Signature, Slash, Square, SquareX, Tags, Trash, Type, Undo2, X, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react";
@@ -32,6 +32,7 @@ import { PenBar } from "./PenBar";
 import { anchorShift, clampZoom, fitZoom, parseZoom, wheelFactor } from "./zoom";
 import { formulas, type Formula } from "./math";
 import { MdEditor } from "./MdEditor";
+import { FormTextDialog } from "./FormTextDialog";
 import { setView } from "./render";
 import { accessDenied } from "./openError";
 
@@ -237,6 +238,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   const mdRef = useRef(mdEdit);
   useLayoutEffect(() => void (mdRef.current = mdEdit), [mdEdit]);
   const mdApply = useRef<Promise<boolean>>(null);
+  const [formText, setFormText] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   // Passwort nur in diesem Zustand, verworfen beim Schließen des Dialogs
   /** Adresse, die nach Rückfrage im Standard-Browser geöffnet wird */
@@ -448,6 +450,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
       if (op.op === "ocr" && ocrStop.current) return cancelled();
       try {
         let cmd = invoke.bind(null, "page_op", { id, op });
+        if (op.op === "formText") cmd = invoke.bind(null, "form_text", { id, at: op.at, text: op.text });
         if (op.op === "formCreate") {
           // Namen gegen alle vorhandenen Felder entdoppeln (hier in der Warteschlange, damit nichts dazwischenkommt)
           const taken: string[] = [];
@@ -520,6 +523,12 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     const at = Math.min(current + 1, sizes.length);
     const [width, height] = sizes[current] ?? A4;
     void pageOp({ op: "blank", at, width, height, template }, (its) => afterInsert(its, at, 1));
+  };
+  const createFormText = async (text: string) => {
+    const at = Math.min(current + 1, sizes.length);
+    const ok = await pageOp({ op: "formText", at, text }, (its, n) => afterInsert(its, at, n));
+    if (ok) requestAnimationFrame(() => goTo(at));
+    return ok;
   };
   const openMd = (page: number, source: string, insert: boolean) =>
     ({ page, source, insert, orig: insert ? undefined : source, from: source, shape: peek()?.q.shape ?? 0 });
@@ -1368,6 +1377,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
           {PAGE_KINDS.map(([k, icon, l]) => <MenuItem key={k} icon={icon} label={l} onClick={() => insertBlank(k === "blank" ? undefined : k)} />)}
           <MenuItem icon={FileCode} label={T.markdownPage}
             onClick={() => setMdEdit(openMd(Math.min(current + 1, sizes.length), `# ${T.title}\n\n`, true))} />
+          <MenuItem icon={TextCursorInput} label={T.formText} onClick={() => setFormText(true)} />
           {md !== null && <MenuItem icon={FilePenLine} label={T.markdownEdit} onClick={() => setMdEdit(openMd(current, md, false))} />}
           <MenuItem icon={Paperclip} label={T.appendPdf} onClick={() => void insertFile(sizes.length, "PDF", ["pdf"])} />
           <MenuItem icon={FileImage} label={T.imagePage} onClick={() => void insertFile(Math.min(current + 1, sizes.length), T.imageFilter, ["png", "jpg", "jpeg"])} />
@@ -1666,6 +1676,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
             {saveDlg.error && <div role="alert" className="text-red-400">{saveDlg.error}</div>}
           </Dialog>
         )}
+        {formText && <FormTextDialog error={error} onCreate={createFormText} onClose={() => setFormText(false)} />}
         {mdEdit && (
           <MdEditor
             title={mdEdit.insert ? T.mdPageAfter(mdEdit.page) : T.mdPage(mdEdit.page + 1)}

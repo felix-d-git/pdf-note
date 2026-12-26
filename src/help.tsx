@@ -1,7 +1,7 @@
 import {
   ArrowLeftRight, BetweenHorizontalStart, Bookmark, CircleHelp, ClipboardPen, Columns2, Copy, Crop, FileCode, FilePenLine, FileOutput, FilePlus, Files, Flame,
   FolderOpen, Grid3x3, Hand, History, ImagePlus, Keyboard, Layers, Lock, MousePointer2, NotebookPen, Palette, PenTool, Redo2, RotateCw,
-  Save, Scale, ScanText, Search, Signature, SquareX, Star, Tags, Type, Undo2, Wrench, X, type LucideIcon,
+  Save, Scale, ScanText, Search, Signature, SquareX, Star, Tags, TextCursorInput, Type, Undo2, Wrench, X, type LucideIcon,
 } from "lucide-react";
 import { resourceDir } from "@tauri-apps/api/path";
 import { useEffect, useRef, useState } from "react";
@@ -107,6 +107,7 @@ const DE: Chapter[] = [
     "Formularfelder sind in jedem Werkzeug farbig hinterlegt (grau = schreibgeschützt, blasser = ausgefüllt; nur auf dem Bildschirm, nicht in PDF oder Druck). Zeiger darüber oder Tab zeigt die Erklärung; ein Klick mit Auswahl/Text legt dort kein Textfeld an.",
     "Vorhandene Formularfelder mit dem Formular-Werkzeug (O) direkt ausfüllen; Strg+S speichert auch aus dem Feld.",
     [ClipboardPen, "Das Formular-Werkzeug füllt standardmäßig nur aus: Klick auf ein Kästchen setzt den Haken, Klick ins Leere tut nichts. Schalter „Felder bearbeiten“: Rechteck aufziehen → neues Feld (Text, Kontrollkästchen, Auswahlliste)."],
+    [TextCursorInput, "„Formular aus Text“ (Seiten-Menü): Aufbau tippen, daraus entsteht nach der aktuellen Seite eine neue mit ausfüllbaren Feldern (bei Bedarf mehrere; ein Undo-Schritt). `# Titel` = Überschrift, `Name: ___` = Textfeld (mehr Unterstriche = breiter), `___{3}` = 3 Zeilen, `[ ]`/`[x]` = Kästchen, `( )`/`(x)` = Auswahlknöpfe (eine Zeile = eine Gruppe), `[A | B]` = Liste. Feldname = Beschriftung, `{name=…}` hinter dem Feld überschreibt ihn."],
     "„Formularfelder erkennen“ (Formular-Werkzeug oder Seiten-Menü; diese Seite oder ganzes Dokument) schlägt Felder gestrichelt vor: anklicken, um Name, Art oder Größe zu ändern, zu übernehmen oder abzulehnen. „Alle übernehmen“ ist ein Undo-Schritt. Ändert sich die PDF, verfallen die Vorschläge.",
     "Beim Bearbeiten: Feld anklicken → Rahmen mit 8 Griffen: an Ecke/Kante ziehen ändert die Größe, Vier-Pfeil daneben verschiebt, Papierkorb (oder Entf bei Kästchen/Listen) löscht. Jeder Schritt lässt sich mit Strg+Z zurücknehmen.",
   ] },
@@ -227,6 +228,7 @@ const EN: Chapter[] = [
     "Form fields are highlighted in every tool (grey = read-only, fainter = filled; on screen only, not in the PDF or print). Hover or Tab shows an explanation; a click with select/text does not create a text box there.",
     "Fill in existing form fields directly with the form tool (O); Ctrl+S also saves from inside a field.",
     [ClipboardPen, "The form tool only fills in by default: clicking a box ticks it, clicking empty space does nothing. Switch “Edit fields” on to drag a rectangle → new field (text, check box, drop-down list)."],
+    [TextCursorInput, "“Form from text” (pages menu): type the layout, it becomes a new page with fillable fields after the current one (several if needed; one undo step). `# Title` = heading, `Name: ___` = text field (more underscores = wider), `___{3}` = 3 lines, `[ ]`/`[x]` = check box, `( )`/`(x)` = radio buttons (one line = one group), `[A | B]` = list. Field name = label, `{name=…}` after the field overrides it."],
     "“Detect form fields” (form tool or pages menu; this page or whole document) suggests fields with dashed outlines: click one to change name, type or size, accept or reject it. “Accept all” is one undo step. Suggestions are dropped when the PDF changes.",
     "While editing: click a field → frame with 8 handles: drag a corner/edge to resize, the four-way arrow next to it moves, the bin (or Delete on boxes/lists) deletes. Ctrl+Z undoes every step.",
   ] },

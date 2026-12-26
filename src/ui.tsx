@@ -190,7 +190,7 @@ export function useReturnFocus(ref: React.RefObject<HTMLElement | null>) {
 }
 
 /** Modaler Dialog: Enter = `onOk`, Esc = `onCancel`; Tasten erreichen die Fenster-Kürzel nicht (kein Strg+W darunter). */
-export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.cancel }: { title: string; ok: string; onOk: () => void; onCancel: () => void; children: ReactNode; wide?: boolean; cancel?: string }) {
+export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.cancel, okKeys = "Enter" }: { title: string; ok: string; onOk: () => void; onCancel: () => void; children: ReactNode; wide?: boolean; cancel?: string; okKeys?: string }) {
   const ref = useRef<HTMLFormElement>(null);
   useReturnFocus(ref);
   // Fokus in den Dialog, sonst wirken Esc/Enter nicht und Tasten landen bei den Fenster-Kürzeln
@@ -219,7 +219,7 @@ export function Dialog({ title, ok, onOk, onCancel, children, wide, cancel = T.c
         {children}
         <div className="flex justify-end gap-2">
           <IconBtn icon={X} label={cancel} keys="Esc" text onClick={onCancel} />
-          <IconBtn type="submit" icon={Check} label={ok} keys="Enter" text className={BTN + on(true)} />
+          <IconBtn type="submit" icon={Check} label={ok} keys={okKeys} text className={BTN + on(true)} />
         </div>
       </form>
     </div>
