@@ -1,5 +1,6 @@
 pub mod detect;
 pub mod form;
+pub mod form_text;
 pub mod nav;
 pub mod notebook;
 pub mod ocr;
@@ -587,6 +588,12 @@ async fn form_create(w: tauri::State<'_, Worker>, id: u32, fields: Vec<(i32, for
     w.run(move |d| doc(d, id)?.form_create(&fields)).await
 }
 
+/// „Formular aus Text“: neue Seite(n) mit Feldern bei Index `at`, ein Undo-Schritt.
+#[tauri::command]
+async fn form_text(w: tauri::State<'_, Worker>, id: u32, at: i32, text: String) -> Result<PageState, String> {
+    w.run(move |d| doc(d, id)?.apply(|p| form_text::insert(p, at, &text))).await
+}
+
 /// Neue Notiz-PDF anlegen (danach öffnet das Frontend sie als Tab).
 #[tauri::command]
 async fn new_pdf(w: tauri::State<'_, Worker>, path: PathBuf) -> Result<(), String> {
@@ -695,7 +702,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, form_detect, form_create, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing, recovery_write, recovery_drop, recovery_drop_open, recovery_list, recovery_open, recovery_discard])
+        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, form_detect, form_create, form_text, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing, recovery_write, recovery_drop, recovery_drop_open, recovery_list, recovery_open, recovery_discard])
         .run(tauri::generate_context!())
         .expect("Tauri-Start fehlgeschlagen");
 }

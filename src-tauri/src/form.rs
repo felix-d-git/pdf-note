@@ -117,6 +117,22 @@ pub fn set(doc: &mut PdfDocument, page: i32, xref: i32, value: &str) -> Result<(
         return Err("WERT_ABGELEHNT".into());
     }
     w.update().map_err(err)?;
+    sync_group(&w.annotation().object(), value).map_err(err)
+}
+
+/// MuPDF stellt bei Radiogruppen nur den angeklickten Knopf um: `/AS` der Geschwister nachziehen.
+fn sync_group(widget: &PdfObject, value: &str) -> Result<(), Error> {
+    let Some(group) = widget.get_dict("Parent")? else { return Ok(()) };
+    let Some(kids) = group.get_dict("Kids")? else { return Ok(()) };
+    for i in 0..kids.len()? as i32 {
+        let Some(mut kid) = kids.get_array(i)? else { continue };
+        if kid.get_dict("AS")?.is_none() {
+            continue; // nur Knöpfe haben einen Zustand
+        }
+        let Some(states) = kid.get_dict("AP")?.map(|ap| ap.get_dict("N")).transpose()?.flatten() else { continue };
+        let on = states.get_dict(value)?.is_some();
+        kid.dict_put("AS", PdfObject::new_name(if on { value } else { "Off" })?)?;
+    }
     Ok(())
 }
 

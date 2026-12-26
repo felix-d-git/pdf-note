@@ -55,7 +55,7 @@ export const idle = async (q: Queue) => {
 const BY_PAGE = new Set(["field", "rotate", "rotatePages", "ocr", "blank", "insertFile", "paste", "markdown"]);
 /** ändert Seitenzahl/-reihenfolge → Seitennummern wartender Operationen stimmen nicht mehr */
 export const reshapes = (op: { op: string; insert?: boolean }) =>
-  ["blank", "insertFile", "paste", "deletePages", "move"].includes(op.op) || (op.op === "markdown" && !!op.insert);
+  ["blank", "insertFile", "paste", "deletePages", "move", "formText"].includes(op.op) || (op.op === "markdown" && !!op.insert);
 /** Stand beim Auslösen (`base`) gegen Stand beim Ausführen: `true` = Indizes/Koordinaten passen nicht mehr */
 export const staleOp = (op: { op: string }, base: { rev: number; shape: number }, now: { rev: number; shape: number }) =>
   now.shape !== base.shape || (!BY_PAGE.has(op.op) && now.rev !== base.rev);
