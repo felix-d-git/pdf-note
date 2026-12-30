@@ -2225,6 +2225,7 @@ mod tests {
         assert!(crate::nav::links(&back, 0).unwrap().is_empty());
 
         // Seitenkopie (Zwischenablage) und Mehrfachlöschen gehen denselben Weg
+        let _clip = CLIP_TEST.lock().unwrap_or_else(|e| e.into_inner());
         copy_pages(&verwiesen(), &[0], &[]).unwrap();
         let clip = PAGE_CLIP.lock().unwrap().clone().unwrap();
         assert!(!entpackt(&clip).contains("GEHEIM"));
@@ -2288,8 +2289,12 @@ mod tests {
         assert!(!entpackt(&to_bytes(&doc).unwrap()).contains("GEHEIM"));
     }
 
+    /// Die Seiten-Zwischenablage ist prozessweit: Tests damit nacheinander.
+    static CLIP_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn kopierte_einzelseite_ohne_haengende_links() {
+        let _clip = CLIP_TEST.lock().unwrap_or_else(|e| e.into_inner());
         copy_pages(&form_src(), &[0], &[]).unwrap();
         let mut doc = PdfDocument::new();
         doc.new_page(Size::A4).unwrap();
