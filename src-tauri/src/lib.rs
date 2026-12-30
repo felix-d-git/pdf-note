@@ -44,7 +44,12 @@ pub struct Open {
     secret: bool,
     /// wiederhergestellt, Original extern geändert oder weg → nur „Speichern unter“
     detached: bool,
+    /// Druckkopie (#108) mit den ungespeicherten Objekten, nur im RAM, bis die letzte Seite gerendert ist
+    printing: Option<PdfDocument>,
 }
+
+/// 200 dpi; riesige Seiten begrenzt `pdf::render_png`.
+const PRINT_SCALE: f32 = 200.0 / 72.0;
 
 /// Fehlertext: das Frontend öffnet „Speichern unter“.
 pub const SAVE_AS_ONLY: &str = "NUR_SPEICHERN_UNTER";
@@ -95,7 +100,7 @@ impl Open {
         let _ = std::fs::remove_file(pdf::tmp_path(&path));
         let n = doc.page_count().map_err(|e| e.to_string())?;
         let items = pdf::take_own(&doc, 0..n).map_err(|e| e.to_string())?;
-        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password, edits: 0, cut: false, told: false, backup: None, saves: 0, secret, detached: false, plain: false };
+        let open = Open { path, doc, snaps: Vec::new(), rev: 0, stamp, password, edits: 0, cut: false, told: false, backup: None, saves: 0, secret, detached: false, plain: false, printing: None };
         let sizes = open.sizes()?;
         Ok((open, PageState { sizes, rev: 0, inserted: 0, items, warning: None }))
     }
@@ -144,6 +149,26 @@ impl Open {
         self.stamp = file_stamp(&self.path);
         self.drop_backup();
         Ok(())
+    }
+
+    /// Druckkopie anlegen (Dokument + Objekte wie beim Speichern); das Dokument selbst bleibt unberührt.
+    /// Liefert die Seitengrößen in pt.
+    pub fn print_prepare(&mut self, items: &[pdf::Item]) -> Result<Vec<[f32; 2]>, String> {
+        self.printing = None;
+        let copy = catch_unwind(AssertUnwindSafe(|| pdf::with_items(&self.doc, items, true))).unwrap_or_else(|_| Err("INTERNER_FEHLER_DRUCKEN".into()))?;
+        let sizes = pdf::page_sizes(&copy).map_err(|e| e.to_string())?;
+        self.printing = Some(copy);
+        Ok(sizes)
+    }
+
+    /// Eine Seite der Druckkopie als PNG; nach der letzten wird die Kopie freigegeben.
+    pub fn print_page(&mut self, index: i32) -> Result<Vec<u8>, String> {
+        let copy = self.printing.as_ref().ok_or("KEINE_DRUCKKOPIE")?;
+        let png = pdf::render_png(copy, index, PRINT_SCALE).map_err(|e| e.to_string())?;
+        if copy.page_count().is_ok_and(|n| index + 1 >= n) {
+            self.printing = None;
+        }
+        Ok(png)
     }
 
     fn drop_backup(&mut self) {
@@ -342,6 +367,16 @@ async fn markdown_preview(w: tauri::State<'_, Worker>, source: String, formulas:
     })
     .await
     .map(Response::new)
+}
+
+#[tauri::command]
+async fn print_prepare(w: tauri::State<'_, Worker>, id: u32, items: Vec<pdf::Item>) -> Result<Vec<[f32; 2]>, String> {
+    w.run(move |d| doc(d, id)?.print_prepare(&items)).await
+}
+
+#[tauri::command]
+async fn print_page(w: tauri::State<'_, Worker>, id: u32, index: i32) -> Result<Response, String> {
+    w.run(move |d| doc(d, id)?.print_page(index)).await.map(Response::new)
 }
 
 /// `true`: das Dokument gehört jetzt zu `target` („Speichern unter“, siehe `Open::save`).
@@ -702,7 +737,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, form_detect, form_create, form_text, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing, recovery_write, recovery_drop, recovery_drop_open, recovery_list, recovery_open, recovery_discard])
+        .invoke_handler(tauri::generate_handler![open_pdf, close_pdf, render_page, save_pdf, print_prepare, print_page, page_op, cancel_ocr, copy_pages, orig_objects, text_paragraphs, text_chars, form_fields, form_detect, form_create, form_text, new_pdf, outline, page_markdown, markdown_preview, goto_rev, read_image, crop_image, startup_path, search, links, open_url, existing, recovery_write, recovery_drop, recovery_drop_open, recovery_list, recovery_open, recovery_discard])
         .run(tauri::generate_context!())
         .expect("Tauri-Start fehlgeschlagen");
 }
@@ -710,6 +745,44 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #108: Druckkopie zeigt ungespeicherte Objekte, Größe/Drehung stimmen, Dokument und Datei bleiben unberührt.
+    #[test]
+    fn drucken_aus_kopie() {
+        let path = std::env::temp_dir().join(format!("pdf-note-unit-druck-{}.pdf", std::process::id()));
+        let mut d = PdfDocument::new();
+        d.new_page(mupdf::Size::A4).unwrap();
+        d.new_page(mupdf::Size::A4).unwrap();
+        d.find_page(1).unwrap().dict_put("Rotate", mupdf::pdf::PdfObject::new_int(90).unwrap()).unwrap();
+        pdf::save_atomic(&d, &path, pdf::Crypt::Keep).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let (mut open, _) = Open::open(path.clone(), None).unwrap();
+        let rect: pdf::Item = serde_json::from_value(serde_json::json!({
+            "page": 0, "kind": "rect", "color": [1.0, 0.0, 0.0], "fill": [1.0, 0.0, 0.0], "opacity": 1.0, "size": 2.0, "width": 2.0,
+            "points": [[100.0, 100.0, 0.5], [300.0, 300.0, 0.5]], "text": "", "simulated": false
+        }))
+        .unwrap();
+        let plain = pdf::render_png(&open.doc, 0, PRINT_SCALE).unwrap();
+        let sizes = open.print_prepare(&[rect]).unwrap();
+        assert_eq!(sizes.len(), 2);
+        let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+        assert!(near(sizes[0][0], 595.0) && near(sizes[0][1], 842.0) && near(sizes[1][0], 842.0) && near(sizes[1][1], 595.0), "{sizes:?}");
+        let pixels = |png: &[u8]| mupdf::Image::from_bytes(png).unwrap().to_pixmap().unwrap();
+        let first = open.print_page(0).unwrap();
+        assert_ne!(first, plain);
+        let p = pixels(&first);
+        assert!((p.width() as f32 - 595.0 * PRINT_SCALE).abs() < 3.0);
+        let at = (556 * p.width() as usize + 556) * p.n() as usize; // (200 pt, 200 pt)
+        assert_eq!(&p.samples()[at..at + 3], &[255, 0, 0]);
+        let p = pixels(&open.print_page(1).unwrap());
+        assert!(p.width() > p.height());
+        assert!(open.print_page(0).is_err(), "Kopie nach der letzten Seite freigegeben");
+        assert_eq!(pdf::render_png(&open.doc, 0, PRINT_SCALE).unwrap(), plain);
+        assert!(pdf::annotations(&open.doc, 0).unwrap().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(open.rev, 0);
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn extern_geaendert() {

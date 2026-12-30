@@ -438,6 +438,21 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // Drucken (#108) in der Capture-Phase: auch in Dialogen und Editoren nie der WebView2-Druck der Oberfläche
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.key.toLowerCase() !== "p") return;
+      e.preventDefault(); // auch ohne Dokument und bei Strg+Umschalt+P (Systemdialog)
+      const id = activeId(state);
+      if (comboOf(e) !== KEYS.print || e.repeat || id === undefined) return;
+      // gleiche PDF in beiden Hälften: die rechte Ansicht heißt `${id}b`
+      const right = state.split && state.active === 1 && panes[0] === panes[1];
+      void apis.get(right ? `${id}b` : String(id))?.print();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
+
   // aktiven Tab in die Leiste(n) scrollen
   useEffect(() => {
     root.current?.querySelectorAll("[data-tab] [aria-selected=true]").forEach((el) => el.parentElement?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));

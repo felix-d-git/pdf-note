@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, BetweenHorizontalStart, Bookmark, CircleHelp, ClipboardPen, Columns2, Copy, Crop, FileCode, FilePenLine, FileOutput, FilePlus, Files, Flame,
+  ArrowLeftRight, Printer, BetweenHorizontalStart, Bookmark, CircleHelp, ClipboardPen, Columns2, Copy, Crop, FileCode, FilePenLine, FileOutput, FilePlus, Files, Flame,
   FolderOpen, Grid3x3, Hand, History, ImagePlus, Keyboard, Layers, Lock, MousePointer2, NotebookPen, Palette, PenTool, Redo2, RotateCw,
   Save, Scale, ScanText, Search, Signature, SquareX, Star, Tags, TextCursorInput, Type, Undo2, Wrench, X, type LucideIcon,
 } from "lucide-react";
@@ -117,6 +117,7 @@ const DE: Chapter[] = [
     [Flame, "Einbrennen: Objekte fest in die Seite, Ebenen entfallen. Nur ein Export – der Tab bleibt beim Original und Ungespeichertes ungespeichert."],
     [Lock, "Mit Passwort verschlüsseln (AES-256); ohne Haken entsteht eine unverschlüsselte Kopie."],
     "Eine Datei, die in einem anderen Tab offen ist, kann nicht Ziel von „Speichern unter“ sein.",
+    [Printer, "Drucken (Strg+P): alle Seiten mit dem aktuellen, auch ungespeicherten Stand; Drucker, Seitenbereich und Kopien wählst du im Druckdialog. Gespeichert wird dabei nichts."],
   ] },
   { id: "undo", icon: Undo2, title: "Rückgängig", lines: [
     [Undo2, "Rückgängig (Strg+Z) und"],
@@ -238,6 +239,7 @@ const EN: Chapter[] = [
     [Flame, "Flatten: objects burned into the page, layers dropped. An export only – the tab stays on the original and unsaved changes stay unsaved."],
     [Lock, "Encrypt with password (AES-256); unchecked gives an unencrypted copy."],
     "A file that is open in another tab cannot be the “Save as” target.",
+    [Printer, "Print (Ctrl+P): all pages in their current state, including unsaved changes; choose printer, page range and copies in the print dialog. Nothing is saved."],
   ] },
   { id: "undo", icon: Undo2, title: "Undo", lines: [
     [Undo2, "Undo (Ctrl+Z) and"],

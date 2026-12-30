@@ -47,3 +47,14 @@
 
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-sans); }
+
+/* Drucken (#108, `print.ts`): nur die gerenderten Seiten, ohne Oberfläche; eine Seite je Bild */
+#print-pages { display: none; }
+@media print {
+  :root { color-scheme: light; }
+  html, body { height: auto; background: #fff; }
+  body > :not(#print-pages) { display: none !important; }
+  #print-pages { display: block; }
+  #print-pages img { display: block; max-width: none; object-fit: contain; break-after: page; }
+  #print-pages img:last-child { break-after: auto; }
+}
