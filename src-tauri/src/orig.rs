@@ -1,5 +1,5 @@
 //! Original-Objekte der PDF (Bilder, Formulare/Diagramme, Vektorpfade) im Content-Stream der Seite
-//! finden, verschieben/skalieren (`q <M> cm … Q` um das Objekt) und löschen (Operatoren herausschneiden).
+//! finden, verschieben/skalieren (`q <M> cm … Q` um das Objekt samt Zuschnitt) und löschen (Operatoren herausschneiden).
 //! Das Objekt bleibt dabei genau einmal im Stream – nichts wird überdeckt oder doppelt eingefügt.
 use mupdf::pdf::{PdfDocument, PdfObject, PdfPage};
 use mupdf::{Error, Matrix, Rect};
@@ -149,6 +149,64 @@ fn bounds(pts: &[(f32, f32)], m: &Matrix, pad: f32) -> Rect {
     r
 }
 
+fn cut(a: &Rect, b: &Rect) -> Rect {
+    Rect::new(a.x0.max(b.x0), a.y0.max(b.y0), a.x1.min(b.x1), a.y1.min(b.y1))
+}
+
+/// Zuschnitt um das Objekt ab Byte `at`, der sich per `Q` verlassen lässt: Zahl der `Q` bis vor das äußerste `q` mit
+/// Zuschnitt, CTM dort (App-Koordinaten) und die Operatoren, die den Zustand am Objekt wiederherstellen (samt `q`).
+/// `None` = kein Zuschnitt oder nur auf Seitenebene (nicht aufhebbar).
+// ponytail: je Operator zählt der letzte Wert; `TL` aus `TD` und Zuschnitt durch Text (`Tr 7`) werden nicht mitgeführt
+fn clip_state(s: &[u8], base: Matrix, at: usize) -> Option<(usize, Matrix, Vec<u8>)> {
+    // je offenem `q`: CTM davor, Zuschnitt darin, Zustandsoperatoren (Name, Bytes)
+    type Level<'a> = (Matrix, bool, Vec<(&'a [u8], Vec<u8>)>);
+    let mut ctm = base.clone();
+    let mut levels: Vec<Level> = vec![(base, false, Vec::new())];
+    let mut path: Option<(usize, Option<usize>)> = None;
+    for op in ops(s).into_iter().take_while(|op| op.start < at) {
+        let bytes = s[op.start..op.end].to_vec();
+        match op.name {
+            b"q" => levels.push((ctm.clone(), false, Vec::new())),
+            b"Q" if levels.len() > 1 => ctm = levels.pop()?.0,
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => {
+                path.get_or_insert((op.start, None));
+            }
+            b"W" | b"W*" => {
+                if let Some(p) = &mut path {
+                    p.1 = Some(op.end);
+                }
+            }
+            b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
+                if let Some((start, Some(end))) = path.take() {
+                    let l = levels.last_mut()?;
+                    l.1 = true;
+                    l.2.push((b"W", [&s[start..end], b" n"].concat()));
+                }
+            }
+            b"cm" => {
+                if let [Arg::Num(a), Arg::Num(b), Arg::Num(c), Arg::Num(d), Arg::Num(e), Arg::Num(f)] = op.args[..] {
+                    ctm = mul(&Matrix::new(a, b, c, d, e, f), &ctm);
+                    levels.last_mut()?.2.push((b"cm", bytes));
+                }
+            }
+            b"w" | b"J" | b"j" | b"M" | b"d" | b"ri" | b"i" | b"gs" | b"g" | b"rg" | b"k" | b"cs" | b"sc" | b"scn" | b"G" | b"RG" | b"K" | b"CS" | b"SC"
+            | b"SCN" | b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Tf" | b"Tr" | b"Ts" => {
+                let l = &mut levels.last_mut()?.2;
+                l.retain(|(n, b)| *n != op.name || (op.name == b"gs" && *b != bytes));
+                l.push((op.name, bytes));
+            }
+            _ => {}
+        }
+    }
+    let first = levels.iter().skip(1).position(|l| l.1)? + 1;
+    let mut state = Vec::new();
+    for l in &levels[first..] {
+        state.extend(b"q\n");
+        l.2.iter().for_each(|(_, b)| state.extend([b, &b"\n"[..]].concat()));
+    }
+    Some((levels.len() - first, levels[first].0.clone(), state))
+}
+
 /// Füllfarbe im Grafikzustand, nur soweit für „ist weiß?“ nötig; `gray` = Farbraum DeviceGray.
 #[derive(Clone, Copy)]
 struct Fill {
@@ -181,6 +239,8 @@ fn scan(s: &[u8], base: Matrix, page: Rect, xobject: impl Fn(&[u8]) -> Option<Re
     // je Eintrag in `out`: nur weiß gefüllt, ohne Kontur
     let mut white = Vec::new();
     let mut lw = 1.0f32;
+    // Box des Zuschnitts (`W`); sichtbar ist von einem Objekt nur der Teil darin
+    let mut area = Rect::new(f32::MIN, f32::MIN, f32::MAX, f32::MAX);
     let mut stack = Vec::new();
     // laufender Pfad: Start-Byte, Punkte, Clip (`W`) → kein Objekt
     let mut path: Option<(usize, Vec<(f32, f32)>, bool)> = None;
@@ -197,10 +257,10 @@ fn scan(s: &[u8], base: Matrix, page: Rect, xobject: impl Fn(&[u8]) -> Option<Re
             b"EMC" => {
                 marks.pop();
             }
-            b"q" => stack.push((ctm.clone(), lw, fill)),
+            b"q" => stack.push((ctm.clone(), lw, fill, area)),
             b"Q" => {
-                if let Some((m, w, f)) = stack.pop() {
-                    (ctm, lw, fill) = (m, w, f);
+                if let Some((m, w, f, a)) = stack.pop() {
+                    (ctm, lw, fill, area) = (m, w, f, a);
                 }
             }
             b"cm" => {
@@ -225,11 +285,14 @@ fn scan(s: &[u8], base: Matrix, page: Rect, xobject: impl Fn(&[u8]) -> Option<Re
             }
             b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
                 if let Some((start, pts, clip)) = path.take() {
+                    if clip && !pts.is_empty() {
+                        area = cut(&area, &bounds(&pts, &ctm, 0.0));
+                    }
                     if !clip && !fixed && op.name != b"n" && !pts.is_empty() {
                         let stroke = matches!(op.name, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*");
                         let scale = (ctm.a * ctm.d - ctm.b * ctm.c).abs().sqrt();
                         let pad = if stroke { (lw * scale / 2.0).max(0.5) } else { 0.0 };
-                        out.push(Found { start, end: op.end, bbox: bounds(&pts, &ctm, pad), ctm: ctm.clone() });
+                        out.push(Found { start, end: op.end, bbox: cut(&bounds(&pts, &ctm, pad), &area), ctm: ctm.clone() });
                         white.push(fill.white && matches!(op.name, b"f" | b"F" | b"f*"));
                     }
                 }
@@ -238,26 +301,26 @@ fn scan(s: &[u8], base: Matrix, page: Rect, xobject: impl Fn(&[u8]) -> Option<Re
                 let name = op.args.iter().find_map(|a| if let Arg::Name(v) = a { Some(v.as_slice()) } else { None });
                 if let Some(r) = name.and_then(&xobject).filter(|_| !fixed) {
                     let bbox = bounds(&[(r.x0, r.y0), (r.x1, r.y0), (r.x0, r.y1), (r.x1, r.y1)], &ctm, 0.0);
-                    out.push(Found { start: op.start, end: op.end, bbox, ctm: ctm.clone() });
+                    out.push(Found { start: op.start, end: op.end, bbox: cut(&bbox, &area), ctm: ctm.clone() });
                     white.push(false);
                 }
             }
             b"BI" if !fixed => {
                 let bbox = bounds(&[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)], &ctm, 0.0);
-                out.push(Found { start: op.start, end: op.end, bbox, ctm: ctm.clone() });
+                out.push(Found { start: op.start, end: op.end, bbox: cut(&bbox, &area), ctm: ctm.clone() });
                 white.push(false);
             }
             _ => {}
         }
     }
-    let area = |r: &Rect| (r.x1.min(page.x1) - r.x0.max(page.x0)).max(0.0) * (r.y1.min(page.y1) - r.y0.max(page.y0)).max(0.0);
-    let full = 0.9 * area(&page);
+    let size = |r: &Rect| (r.x1.min(page.x1) - r.x0.max(page.x0)).max(0.0) * (r.y1.min(page.y1) - r.y0.max(page.y0)).max(0.0);
+    let full = 0.9 * size(&page);
     // ponytail: weiße Flächen gegen alle früheren Boxen (O(n²)); bei sehr vielen ein Raster
     let mut kept: Vec<Found> = Vec::new();
     for (f, white) in out.into_iter().zip(white) {
         let b = f.bbox;
         let over = |k: &Found| b.x0 < k.bbox.x1 && b.x1 > k.bbox.x0 && b.y0 < k.bbox.y1 && b.y1 > k.bbox.y0;
-        if [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()) && area(&b) < full && (!white || kept.iter().any(over)) {
+        if [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()) && b.x0 <= b.x1 && b.y0 <= b.y1 && size(&b) < full && (!white || kept.iter().any(over)) {
             kept.push(f);
         }
     }
@@ -307,12 +370,18 @@ fn xobject_box(xobjects: &Option<PdfObject>, name: &[u8]) -> Option<Rect> {
     }
 }
 
+/// Benutzerraum der Seite → App-Koordinaten.
+fn page_base(page: &PdfPage) -> Result<Matrix, Error> {
+    let b = page.bounds()?;
+    Ok(mul(&page.ctm()?, &Matrix::new_translate(-b.x0, -b.y0)))
+}
+
 fn find(doc: &PdfDocument, index: i32) -> Result<(PdfPage, Vec<u8>, Vec<Found>), Error> {
     let page = doc.load_pdf_page(index)?;
     let s = contents(&page)?;
     let xobjects = page.object().get_dict_inheritable("Resources")?.and_then(|r| r.get_dict("XObject").ok().flatten());
     let b = page.bounds()?;
-    let base = mul(&page.ctm()?, &Matrix::new_translate(-b.x0, -b.y0));
+    let base = page_base(&page)?;
     let area = Rect::new(0.0, 0.0, b.x1 - b.x0, b.y1 - b.y0);
     let found = scan(&s, base, area, |n| xobject_box(&xobjects, n));
     Ok((page, s, found))
@@ -347,7 +416,8 @@ pub fn edit(doc: &mut PdfDocument, index: i32, edits: &[Edit]) -> Result<(), Str
         return Err("SEITE_NICHT_BEARBEITBAR".into());
     }
     let (page, mut s, found) = find(doc, index).map_err(err)?;
-    let mut todo: Vec<(&Found, Option<Matrix>)> = Vec::new();
+    let base = page_base(&page).map_err(err)?;
+    let mut todo: Vec<(&Found, Option<(Vec<u8>, Vec<u8>)>)> = Vec::new();
     for e in edits {
         let f = found.get(e.index).ok_or("OBJEKT_NICHT_GEFUNDEN")?;
         if todo.iter().any(|(t, _)| std::ptr::eq(*t, f)) {
@@ -360,9 +430,21 @@ pub fn edit(doc: &mut PdfDocument, index: i32, edits: &[Edit]) -> Result<(), Str
                 if !ok {
                     return Err("UNGUELTIGE_ABBILDUNG".into());
                 }
-                let inv = f.ctm.invert().ok_or("OBJEKT_NICHT_ABBILDBAR")?;
-                // im Objektraum: erst in App-Koordinaten, dort abbilden, zurück
-                Some(mul(&mul(&f.ctm, &Matrix::new(v[0], v[1], v[2], v[3], v[4], v[5])), &inv))
+                let clip = clip_state(&s, base.clone(), f.start);
+                let ctm = clip.as_ref().map_or(&f.ctm, |c| &c.1);
+                let inv = ctm.invert().ok_or("OBJEKT_NICHT_ABBILDBAR")?;
+                // im Raum davor: erst in App-Koordinaten, dort abbilden, zurück
+                let m = mul(&mul(ctm, &Matrix::new(v[0], v[1], v[2], v[3], v[4], v[5])), &inv);
+                let cm = format!("q {} {} {} {} {} {} cm\n", m.a, m.b, m.c, m.d, m.e, m.f).into_bytes();
+                Some(match clip {
+                    None => (cm, b"\nQ\n".to_vec()),
+                    // der Zuschnitt wandert mit, sonst schnitte er das Objekt an der neuen Stelle ab: verlassen,
+                    // verschoben neu aufbauen, danach den alten Zustand wiederherstellen
+                    Some((depth, _, state)) => {
+                        let close = b"Q\n".repeat(depth);
+                        ([&close[..], &cm, &state].concat(), [b"\n", &close[..], b"Q\n", &state].concat())
+                    }
+                })
             }
         };
         todo.push((f, m));
@@ -381,10 +463,9 @@ pub fn edit(doc: &mut PdfDocument, index: i32, edits: &[Edit]) -> Result<(), Str
     for (f, m) in todo {
         match m {
             None => drop(s.splice(f.start..f.end, *b" ")),
-            Some(m) => {
-                s.splice(f.end..f.end, *b"\nQ\n");
-                let pre = format!("q {} {} {} {} {} {} cm\n", m.a, m.b, m.c, m.d, m.e, m.f);
-                s.splice(f.start..f.start, pre.into_bytes());
+            Some((pre, post)) => {
+                s.splice(f.end..f.end, post);
+                s.splice(f.start..f.start, pre);
             }
         }
     }
@@ -978,19 +1059,19 @@ mod tests {
 
     #[test]
     fn pfade_finden_verschieben_skalieren_loeschen() {
-        // Rechteck 10..60 × 10..30 im PDF-Raum (y nach oben) → App: y = 100 − y; Clip-Pfad und Text zählen nicht
+        // Rechteck 10..60 × 10..30 im PDF-Raum (y nach oben) → App: y = 100 − y; Clip-Pfad und Text zählen nicht, die Linie endet am Clip
         let mut d = doc_with(b"0 0 200 100 re W n 1 0 0 rg 10 10 50 20 re f BT /F1 12 Tf (x) Tj ET 2 w 0 50 m 100 50 l S");
         let b = boxes(&d, 0).unwrap();
         assert_eq!(b.len(), 2);
         assert!(near(b[0], [10.0, 70.0, 60.0, 90.0]), "{b:?}");
-        assert!(near(b[1], [-1.0, 49.0, 101.0, 51.0]), "{b:?}");
+        assert!(near(b[1], [0.0, 49.0, 101.0, 51.0]), "{b:?}");
 
         // verschieben um (5, −7), Linie um ihre linke obere Ecke verdoppeln
         let m = |v: [f32; 6]| Edit { index: 0, matrix: Some(v) };
         edit(&mut d, 0, &[m([1.0, 0.0, 0.0, 1.0, 5.0, -7.0]), Edit { index: 1, matrix: Some([2.0, 0.0, 0.0, 2.0, 1.0, -49.0]) }]).unwrap();
         let b = boxes(&d, 0).unwrap();
         assert!(near(b[0], [15.0, 63.0, 65.0, 83.0]), "{b:?}");
-        assert!(near(b[1], [-1.0, 49.0, 203.0, 53.0]), "{b:?}");
+        assert!(near(b[1], [0.0, 49.0, 200.0, 53.0]), "{b:?}");
 
         // nach Speichern/Öffnen gleich, Stream enthält jedes Objekt genau einmal
         let mut d = PdfDocument::from_bytes(&crate::pdf::to_bytes(&d).unwrap()).unwrap();
@@ -1001,7 +1082,7 @@ mod tests {
         edit(&mut d, 0, &[Edit { index: 0, matrix: None }]).unwrap();
         let b = boxes(&d, 0).unwrap();
         assert_eq!(b.len(), 1);
-        assert!(near(b[0], [-1.0, 49.0, 203.0, 53.0]));
+        assert!(near(b[0], [0.0, 49.0, 200.0, 53.0]));
         assert!(page_text(&d).contains('x'), "Text bleibt");
 
         // ungültig: fremder Index, doppelt, singuläre Matrix

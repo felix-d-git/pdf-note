@@ -180,3 +180,34 @@ fn testdaten_ohne_zerreissen() {
     println!("Bild außerhalb geändert ({}):\n{}", torn.len(), torn.join("\n"));
     assert!(full.is_empty() && torn.is_empty(), "{} seitenfüllende Boxen, {} Zerreißer", full.len(), torn.len());
 }
+
+/// Beschnittenes Objekt: Box = sichtbarer Teil, der Zuschnitt wandert mit, Nachbarn im selben Zuschnitt bleiben stehen.
+#[test]
+fn zuschnitt_wandert_mit() {
+    // roter Block, vom Zuschnitt auf 30 × 30 begrenzt; danach grün im selben Zuschnitt und Zustand
+    let content = "q 1 0 0 1 10 10 cm q 40 40 30 30 re W n 0 0 1 rg 1 0 0 rg 0 0 150 150 re f 0 0.6 0 rg 3 w 45 45 10 10 re f 60 45 5 5 re f Q Q 0 0 1 rg 5 5 10 10 re f";
+    let mut d = doc(content, "");
+    let b = orig::boxes(&d, 0).unwrap();
+    assert_eq!(b.len(), 4, "{b:?}");
+    assert_eq!(b[0], [50.0, 120.0, 80.0, 150.0]);
+    let before = render(&d, 0);
+    // zweimal verschieben: der Zuschnitt darf auch beim zweiten Mal nicht hängen bleiben
+    for step in 1..=2 {
+        orig::edit(&mut d, 0, &[translate(0, 50.0, -40.0)]).unwrap();
+        let (x, y) = (50.0 * step as f32, -40.0 * step as f32);
+        let want = [50.0 + x, 120.0 + y, 80.0 + x, 150.0 + y];
+        let new = orig::boxes(&d, 0).unwrap();
+        assert_eq!(new.len(), 4, "{new:?}");
+        assert!(new[0].iter().zip(want).all(|(a, b)| (a - b).abs() < 0.1), "{new:?}");
+        assert_eq!(new[1..], b[1..], "Nachbarn verschoben");
+        let after = render(&d, 0);
+        assert_eq!(changed_outside(&before, &after, &[b[0], want], 1.0).0, 0);
+        let at = |i: &Image, x: usize, y: usize| i.px[(y * i.w + x) * i.n..][..3].to_vec();
+        for (px, py) in [(want[0] + 3.0, want[1] + 3.0), (want[2] - 3.0, want[3] - 3.0)] {
+            assert_eq!(at(&after, px as usize, py as usize), at(&before, 53, 123), "am Ziel abgeschnitten");
+        }
+        // die grünen Nachbarn behalten Farbe und Lage
+        assert_eq!(at(&after, 60, 140), at(&before, 60, 140));
+        assert_eq!(at(&after, 72, 142), at(&before, 72, 142));
+    }
+}
