@@ -149,10 +149,37 @@ fn bounds(pts: &[(f32, f32)], m: &Matrix, pad: f32) -> Rect {
     r
 }
 
-/// Objekte eines Streams. `base` = Benutzerraum der Seite → App-Koordinaten;
+/// Füllfarbe im Grafikzustand, nur soweit für „ist weiß?“ nötig; `gray` = Farbraum DeviceGray.
+#[derive(Clone, Copy)]
+struct Fill {
+    white: bool,
+    gray: bool,
+}
+
+impl Fill {
+    fn set(&mut self, op: &[u8], args: &[Arg], n: &[f32]) {
+        let all = |len: usize, v: f32| n.len() == len && n.iter().all(|x| (x - v).abs() < 0.005);
+        match op {
+            b"g" => *self = Fill { white: all(1, 1.0), gray: true },
+            b"rg" => *self = Fill { white: all(3, 1.0), gray: false },
+            b"k" => *self = Fill { white: all(4, 0.0), gray: false },
+            b"cs" => *self = Fill { white: false, gray: matches!(args.first(), Some(Arg::Name(c)) if c == b"DeviceGray") },
+            // Muster (Name) ist nie weiß; ein einzelner Wert 1 ist bei Separation volle Farbe
+            b"sc" | b"scn" => self.white = !args.iter().any(|a| matches!(a, Arg::Name(_))) && (all(3, 1.0) || all(4, 0.0) || (self.gray && all(1, 1.0))),
+            b"gs" => self.white = false,
+            _ => {}
+        }
+    }
+}
+
+/// Objekte eines Streams. `base` = Benutzerraum der Seite → App-Koordinaten, `page` = Seite in App-Koordinaten;
 /// `xobject(name)` = Box eines XObjects im eigenen Raum (Bild: Einheitsquadrat), `None` = unbekannt → nicht wählbar.
-fn scan(s: &[u8], base: Matrix, xobject: impl Fn(&[u8]) -> Option<Rect>) -> Vec<Found> {
+/// Hintergrund ist nicht wählbar: Objekte über (fast) die ganze Seite und weiße Flächen, unter denen nichts liegt.
+fn scan(s: &[u8], base: Matrix, page: Rect, xobject: impl Fn(&[u8]) -> Option<Rect>) -> Vec<Found> {
     let mut ctm = base;
+    let mut fill = Fill { white: false, gray: true };
+    // je Eintrag in `out`: nur weiß gefüllt, ohne Kontur
+    let mut white = Vec::new();
     let mut lw = 1.0f32;
     let mut stack = Vec::new();
     // laufender Pfad: Start-Byte, Punkte, Clip (`W`) → kein Objekt
@@ -170,10 +197,10 @@ fn scan(s: &[u8], base: Matrix, xobject: impl Fn(&[u8]) -> Option<Rect>) -> Vec<
             b"EMC" => {
                 marks.pop();
             }
-            b"q" => stack.push((ctm.clone(), lw)),
+            b"q" => stack.push((ctm.clone(), lw, fill)),
             b"Q" => {
-                if let Some((m, w)) = stack.pop() {
-                    (ctm, lw) = (m, w);
+                if let Some((m, w, f)) = stack.pop() {
+                    (ctm, lw, fill) = (m, w, f);
                 }
             }
             b"cm" => {
@@ -182,6 +209,7 @@ fn scan(s: &[u8], base: Matrix, xobject: impl Fn(&[u8]) -> Option<Rect>) -> Vec<
                 }
             }
             b"w" => lw = n.first().copied().unwrap_or(lw),
+            b"g" | b"rg" | b"k" | b"cs" | b"sc" | b"scn" | b"gs" => fill.set(op.name, &op.args, &n),
             b"m" | b"l" => add_pts(pts(1)),
             b"c" => add_pts(pts(3)),
             b"v" | b"y" => add_pts(pts(2)),
@@ -202,6 +230,7 @@ fn scan(s: &[u8], base: Matrix, xobject: impl Fn(&[u8]) -> Option<Rect>) -> Vec<
                         let scale = (ctm.a * ctm.d - ctm.b * ctm.c).abs().sqrt();
                         let pad = if stroke { (lw * scale / 2.0).max(0.5) } else { 0.0 };
                         out.push(Found { start, end: op.end, bbox: bounds(&pts, &ctm, pad), ctm: ctm.clone() });
+                        white.push(fill.white && matches!(op.name, b"f" | b"F" | b"f*"));
                     }
                 }
             }
@@ -210,17 +239,29 @@ fn scan(s: &[u8], base: Matrix, xobject: impl Fn(&[u8]) -> Option<Rect>) -> Vec<
                 if let Some(r) = name.and_then(&xobject).filter(|_| !fixed) {
                     let bbox = bounds(&[(r.x0, r.y0), (r.x1, r.y0), (r.x0, r.y1), (r.x1, r.y1)], &ctm, 0.0);
                     out.push(Found { start: op.start, end: op.end, bbox, ctm: ctm.clone() });
+                    white.push(false);
                 }
             }
             b"BI" if !fixed => {
                 let bbox = bounds(&[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)], &ctm, 0.0);
                 out.push(Found { start: op.start, end: op.end, bbox, ctm: ctm.clone() });
+                white.push(false);
             }
             _ => {}
         }
     }
-    out.retain(|f| [f.bbox.x0, f.bbox.y0, f.bbox.x1, f.bbox.y1].iter().all(|v| v.is_finite()));
-    out
+    let area = |r: &Rect| (r.x1.min(page.x1) - r.x0.max(page.x0)).max(0.0) * (r.y1.min(page.y1) - r.y0.max(page.y0)).max(0.0);
+    let full = 0.9 * area(&page);
+    // ponytail: weiße Flächen gegen alle früheren Boxen (O(n²)); bei sehr vielen ein Raster
+    let mut kept: Vec<Found> = Vec::new();
+    for (f, white) in out.into_iter().zip(white) {
+        let b = f.bbox;
+        let over = |k: &Found| b.x0 < k.bbox.x1 && b.x1 > k.bbox.x0 && b.y0 < k.bbox.y1 && b.y1 > k.bbox.y0;
+        if [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()) && area(&b) < full && (!white || kept.iter().any(over)) {
+            kept.push(f);
+        }
+    }
+    kept
 }
 
 /// Alle Content-Streams der Seite hintereinander.
@@ -241,8 +282,12 @@ pub(crate) fn contents(page: &PdfPage) -> Result<Vec<u8>, Error> {
 }
 
 /// Box eines XObjects im eigenen Raum: Bild = Einheitsquadrat, Formular = /BBox über /Matrix.
+/// Das Formular aus „Platz einfügen“ ist der Seiteninhalt selbst → nicht wählbar (sonst ließe sich eine Hälfte verschieben).
 fn xobject_box(xobjects: &Option<PdfObject>, name: &[u8]) -> Option<Rect> {
     let x = xobjects.as_ref()?.get_dict(std::str::from_utf8(name).ok()?).ok()??;
+    if name == SPACE_KEY.as_bytes() || x.get_dict(SPACE_KEY).ok()?.is_some() {
+        return None;
+    }
     match x.get_dict("Subtype").ok()??.as_name().ok()?.as_slice() {
         b"Image" => Some(Rect::new(0.0, 0.0, 1.0, 1.0)),
         b"Form" => {
@@ -268,7 +313,8 @@ fn find(doc: &PdfDocument, index: i32) -> Result<(PdfPage, Vec<u8>, Vec<Found>),
     let xobjects = page.object().get_dict_inheritable("Resources")?.and_then(|r| r.get_dict("XObject").ok().flatten());
     let b = page.bounds()?;
     let base = mul(&page.ctm()?, &Matrix::new_translate(-b.x0, -b.y0));
-    let found = scan(&s, base, |n| xobject_box(&xobjects, n));
+    let area = Rect::new(0.0, 0.0, b.x1 - b.x0, b.y1 - b.y0);
+    let found = scan(&s, base, area, |n| xobject_box(&xobjects, n));
     Ok((page, s, found))
 }
 
@@ -429,7 +475,7 @@ fn drop_unused(doc: &PdfDocument, index: i32, s: &[u8], gone: &[Vec<u8>]) -> Res
 /// Seite bei App-Höhe `y` zerschneiden und um `dy` weiße Fläche verlängern: Inhalt unterhalb und fremde Annotationen
 /// darunter rücken mit. Originalinhalt wird ein Formular-XObject, zweimal gezeichnet (oben geklippt, unten verschoben).
 // Sprungziele dorthin rücken ebenfalls mit.
-// ponytail: danach ist Ebene 1 ein Block (Objekte/Text nicht mehr einzeln bearbeitbar) – Upgrade: Content-Stream je Objekt teilen statt kapseln.
+// ponytail: danach ist Ebene 1 ein Block (Objekte nicht wählbar, Text nicht mehr einzeln bearbeitbar) – Upgrade: Content-Stream je Objekt teilen statt kapseln.
 pub(crate) fn space(doc: &mut PdfDocument, index: i32, y: f32, dy: f32) -> Result<(), String> {
     let err = |e: Error| e.to_string();
     let page = doc.load_pdf_page(index).map_err(err)?;
@@ -965,6 +1011,49 @@ mod tests {
         assert!(edit(&mut d, 1, &[]).is_err());
     }
 
+    #[test]
+    fn seitengrosse_objekte_nicht_waehlbar() {
+        // Seite 200 × 100: Hintergrund, seitengroßer Rahmen, ragt über die Seite; erst das letzte Rechteck ist wählbar
+        let mut d = doc_with(b"1 0 0 rg 0 0 200 100 re f 2 2 196 96 re S -50 -50 300 200 re f 10 10 50 20 re f");
+        let b = boxes(&d, 0).unwrap();
+        assert_eq!(b.len(), 1, "{b:?}");
+        edit(&mut d, 0, &[Edit { index: 0, matrix: None }]).unwrap();
+        let s = String::from_utf8(contents(&d.load_pdf_page(0).unwrap()).unwrap()).unwrap();
+        assert!(!s.contains("10 10 50 20 re") && s.contains("0 0 200 100 re f"), "{s}");
+
+        // seitengroßes Formular
+        let mut d = doc_with(b"/F Do 10 10 50 20 re f");
+        let mut form = d.new_dict().unwrap();
+        form.dict_put("Subtype", PdfObject::new_name("Form").unwrap()).unwrap();
+        let mut bbox = d.new_array().unwrap();
+        for v in [0.0, 0.0, 200.0, 100.0] {
+            bbox.array_push(PdfObject::new_real(v).unwrap()).unwrap();
+        }
+        form.dict_put("BBox", bbox).unwrap();
+        let form = d.add_stream(&mupdf::Buffer::from_bytes(b"0 0 9 9 re f").unwrap(), Some(&form), false).unwrap();
+        let mut xo = d.new_dict().unwrap();
+        xo.dict_put("F", form).unwrap();
+        let mut res = d.new_dict().unwrap();
+        res.dict_put("XObject", xo).unwrap();
+        d.find_page(0).unwrap().dict_put("Resources", res).unwrap();
+        let b = boxes(&d, 0).unwrap();
+        assert!(b.len() == 1 && near(b[0], [10.0, 70.0, 60.0, 90.0]), "{b:?}");
+    }
+
+    #[test]
+    fn weisser_hintergrund_nicht_waehlbar() {
+        let count = |s: &str| boxes(&doc_with(s.as_bytes()), 0).unwrap().len();
+        for white in ["1 g", "1 1 1 rg", "0 0 0 0 k", "/DeviceGray cs 1 sc", "/DeviceRGB cs 1 1 1 scn", "1 g q 0 g Q"] {
+            assert_eq!(count(&format!("{white} 10 10 50 20 re f")), 0, "{white}");
+        }
+        for farbig in ["", "0.5 g", "/Sep cs 1 scn", "1 g /DeviceRGB cs", "/Pattern cs /P1 scn", "1 g /GS0 gs"] {
+            assert_eq!(count(&format!("{farbig} 10 10 50 20 re f")), 1, "{farbig}");
+        }
+        // mit Kontur wählbar; auf farbiger Fläche wählbar, daneben nicht
+        assert_eq!(count("1 g 10 10 50 20 re B"), 1);
+        assert_eq!(count("0 g 10 10 50 20 re f 1 g 20 15 10 10 re f 100 10 50 20 re f"), 2);
+    }
+
     fn page_text(d: &PdfDocument) -> String {
         d.load_page(0).unwrap().to_text_page(mupdf::TextPageFlags::CLIP).unwrap().to_text().unwrap()
     }
@@ -1018,6 +1107,10 @@ mod tests {
         // Annotation unterhalb der Schnittlinie rückt mit
         let r = d.load_pdf_page(0).unwrap().object().get_dict("Annots").unwrap().unwrap().get_array(0).unwrap().unwrap().get_dict("Rect").unwrap().unwrap();
         assert_eq!(r.get_array(1).unwrap().unwrap().as_float().unwrap(), -35.0);
+        // die beiden Hälften des Seiteninhalts sind nicht wählbar, auch nicht nach Speichern/Öffnen
+        let mut saved = PdfDocument::from_bytes(&crate::pdf::to_bytes(&d).unwrap()).unwrap();
+        assert!(boxes(&saved, 0).unwrap().is_empty());
+        assert_eq!(edit(&mut saved, 0, &[Edit { index: 0, matrix: None }]), Err("OBJEKT_NICHT_GEFUNDEN".into()));
         // Rechteck (Ebene 1) ist unten → rückt mit
         let png = crate::pdf::render_png(&d, 0, 1.0).unwrap();
         assert!(!png.is_empty());
