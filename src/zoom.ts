@@ -13,3 +13,18 @@ export function wheelFactor(deltaY: number, deltaMode = 0): number {
  * weil Seitenabstände und Rand nicht mitskalieren.
  */
 export const anchorShift = (pageAt: number, u: number, zoom: number, p: number) => pageAt + u * zoom - p;
+
+/** Zoomgrenzen der App */
+export const clampZoom = (z: number) => Math.min(6, Math.max(0.2, z));
+
+/** Rand um die Seiten (p-6 links+rechts bzw. oben+unten) */
+const PAD = 48;
+/** „Seitenbreite" bzw. mit `whole` „Ganze Seite": sichtbarer Bereich in CSS-px, Seite in pt */
+export const fitZoom = ([vw, vh]: [number, number], [pw, ph]: [number, number], whole = false) =>
+  clampZoom(Math.min((vw - PAD) / pw, whole ? (vh - PAD) / ph : Infinity));
+
+/** Eingabe „150", „150 %", „87,5%" → Zoom-Faktor in den App-Grenzen; alles andere `null` (verwerfen) */
+export function parseZoom(s: string): number | null {
+  const n = Number(/^\s*(\d+(?:[.,]\d+)?)\s*%?\s*$/.exec(s)?.[1]?.replace(",", "."));
+  return n > 0 ? clampZoom(n / 100) : null;
+}

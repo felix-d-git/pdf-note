@@ -438,13 +438,16 @@ function drawItem(ctx: CanvasRenderingContext2D, it: Item) {
       return ctx.stroke();
     }
     case "text": {
-      const { x0, y0 } = box(it);
-      const { x1 } = box(it);
+      const { x0, y0, x1, y1 } = box({ ...it, rot: 0 });
+      ctx.save();
+      ctx.translate((x0 + x1) / 2, (y0 + y1) / 2);
+      ctx.rotate(((it.rot ?? 0) * Math.PI) / 180);
+      ctx.translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
       ctx.font = `${it.size}px ${FONT}`;
       ctx.textBaseline = "top";
       wrapText(it.text, x1 - x0 - 2 * TEXT_PAD, (l) => ctx.measureText(l).width)
         .forEach(([l], i) => ctx.fillText(l, x0 + TEXT_PAD, y0 + TEXT_PAD + i * lineHeight(it.size)));
-      return;
+      return ctx.restore();
     }
     case "image": {
       const img = image(it.image ?? "");
@@ -533,7 +536,7 @@ export function textRect(ctx: CanvasRenderingContext2D, text: string, size: numb
  * ponytail: aus der Box geschlossen (weicht von der Textbreite ab) statt gespeichert – übersteht so Speichern/Öffnen ohne Zusatzfeld.
  */
 export function fixedWidth(ctx: CanvasRenderingContext2D, it: Item): number | undefined {
-  const { x0, x1 } = box(it);
+  const { x0, x1 } = box({ ...it, rot: 0 });
   const [, [auto = 0] = []] = textRect(ctx, it.text, it.size, 0, 0);
   return it.text && Math.abs(x1 - x0 - auto) > 0.5 ? x1 - x0 : undefined;
 }
@@ -658,16 +661,17 @@ export const scaleItem = (it: Item, ox: number, oy: number, sx: number, sy = sx)
 /** Abbildung als PDF-Matrix [a, b, c, d, e, f] (x' = a·x + c·y + e) für Original-Objekte */
 export const scaleMatrix = (ox: number, oy: number, sx: number, sy: number) => [sx, 0, 0, sy, ox * (1 - sx), oy * (1 - sy)];
 export function rotMatrix(cx: number, cy: number, deg: number) {
-  const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  // gerundet: Vierteldrehungen bleiben exakt (cos 90° ist sonst 6e-17 → Punkte driften)
+  const r = (deg * Math.PI) / 180, c = +Math.cos(r).toFixed(12), s = +Math.sin(r).toFixed(12);
   return [c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy];
 }
-/** Bild um (cx, cy) drehen: Mitte wandert mit, Bild dreht in sich (`rot`). */
+/** Bild/Text um (cx, cy) drehen: Mitte wandert mit, Bild dreht in sich (`rot`). */
 export function rotateItem(it: Item, cx: number, cy: number, deg: number): Item {
   const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = rotMatrix(cx, cy, deg), bx = box({ ...it, rot: 0 });
   const [mx, my] = [(bx.x0 + bx.x1) / 2, (bx.y0 + bx.y1) / 2];
   const [nx, ny] = [a * mx + c * my + e, b * mx + d * my + f];
   const rot = (((it.rot ?? 0) + deg) % 360 + 360) % 360;
-  return { ...moveItem(it, nx - mx, ny - my), rot };
+  return { ...moveItem(it, nx - mx, ny - my), rot: rot || undefined };
 }
 
 /** Zuschnitt `[l, t, r, b]` als Anteile 0…1 des ungedrehten Bilds. */
@@ -722,9 +726,29 @@ export function movedIndex(p: number, from: number, to: number) {
 export const afterMove = (items: Item[], from: number, to: number) =>
   items.map((it) => ({ ...it, page: movedIndex(it.page, from, to) }));
 
-/** Seite k um 90° im Uhrzeigersinn gedreht; h = Höhe vor dem Drehen. Text und Bilder bleiben waagrecht. */
+/** Seite k um 90° im Uhrzeigersinn gedreht; h = Höhe vor dem Drehen. Text und Bilder drehen mit (`rot`). */
 export const afterRotate = (items: Item[], k: number, h: number) =>
-  items.map((it) => (it.page === k ? mapItem(it, (x, y) => [h - y, x]) : it));
+  items.map((it) => (it.page !== k ? it
+    : it.kind === "text" || it.kind === "image" ? moveItem(rotateItem(it, 0, 0, 90), h, 0)
+    : mapItem(it, (x, y) => [h - y, x])));
+
+/** Seitenpunkt → relativ zur linken oberen Ecke des ungedrehten Felds (für Cursorstelle im gedrehten Text). */
+export function localPoint(it: Item, x: number, y: number): [number, number] {
+  const b = box({ ...it, rot: 0 }), [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const [a = 1, s = 0, c = 0, d = 1, e = 0, f = 0] = rotMatrix(cx, cy, -(it.rot ?? 0));
+  return [a * x + c * y + e - b.x0, s * x + d * y + f - b.y0];
+}
+/** Wo die linke obere Ecke des (gedrehten) Felds auf der Seite liegt. */
+export function corner(it: Item): [number, number] {
+  const b = box({ ...it, rot: 0 }), [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const [a = 1, s = 0, c = 0, d = 1, e = 0, f = 0] = rotMatrix(cx, cy, it.rot ?? 0);
+  return [a * b.x0 + c * b.y0 + e, s * b.x0 + d * b.y0 + f];
+}
+/** Neue Feldgröße (`points` ungedreht), die linke obere Ecke bleibt auf der Seite stehen. */
+export function refit(it: Item, points: InkPoint[]): Item {
+  const next = { ...it, points }, [x, y] = corner(it), [nx, ny] = corner(next);
+  return moveItem(next, x - nx, y - ny);
+}
 
 /**
  * Platz einfügen: die Seite wird bei `y` zerschnitten und um `dy` verlängert (Backend); eigene Objekte, die bei `y`

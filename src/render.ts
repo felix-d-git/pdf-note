@@ -8,7 +8,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** `near` = sichtbarer Tab ± Seiten, `far` = versteckter Tab ± Seiten, `mb` = Speichergrenze dekodierter Bilder */
 export interface Limits { near: number; far: number; mb: number }
-export const DEFAULT_LIMITS: Limits = { near: 25, far: 5, mb: 1024 };
+export const DEFAULT_LIMITS: Limits = { near: 10, far: 2, mb: 384 };
+/** so lange behält ein versteckter Tab sein Vorladen, danach nur noch die aktuelle Seite ±1 (kein leeres Bild beim Zurückwechseln) */
+export const HIDDEN_MS = 30_000;
 /** Grob-Bild: Anteil der Zielauflösung, gerendert bevor die sichtbare Seite scharf kommt */
 export const COARSE = 0.25;
 /** ± Seiten um die aktuelle, die als sichtbar gelten (grob zuerst) */
@@ -17,7 +19,7 @@ export const THUMB_W = 120;
 
 export interface Entry { url: string; scale: number; version: number; bytes: number; used: number }
 /** Eine Ansicht (DocView): `shown` = Tab ist sichtbar (auch Split-Hälfte), `dpr` für die Miniaturen */
-export interface View { doc: number; center: number; sizes: [number, number][]; scale: number; dpr: number; version: number; shown: boolean }
+export interface View { doc: number; center: number; sizes: [number, number][]; scale: number; dpr: number; version: number; shown: boolean; idle?: boolean }
 export interface Job { key: string; doc: number; index: number; scale: number; version: number }
 
 export const pageKey = (doc: number, i: number) => `${doc}:${i}`;
@@ -28,16 +30,26 @@ const stale = (e: Entry | undefined, scale: number, version: number) => !e || e.
 export function plan(views: View[], entries: Map<string, Entry>, l: Limits, room: boolean) {
   const coarse: Job[] = [], seen: Job[] = [], near: [number, Job][] = [], far: [number, Job][] = [], thumbs: [number, Job][] = [];
   const wanted = new Set<string>();
+  const range = (v: View): [number, number] => {
+    const n = v.shown ? l.near : v.idle ? Math.min(1, l.far) : l.far;
+    return [Math.max(0, v.center - n), Math.min(v.sizes.length - 1, v.center + n)];
+  };
+  // Der Cache hat je Seite nur ein Bild: bei zwei Ansichten (Split, selbes Dokument) zählt der größte Maßstab, sonst überschreiben sie sich endlos
+  const most = new Map<string, number>();
   for (const v of views) {
-    const n = v.shown ? l.near : l.far;
-    const lo = Math.max(0, v.center - n), hi = Math.min(v.sizes.length - 1, v.center + n);
+    const [lo, hi] = range(v);
+    for (let i = lo; i <= hi; i++) most.set(pageKey(v.doc, i), Math.max(v.scale, most.get(pageKey(v.doc, i)) ?? 0));
+  }
+  for (const v of views) {
+    const [lo, hi] = range(v);
     for (let i = lo; i <= hi; i++) {
       const key = pageKey(v.doc, i), d = Math.abs(i - v.center), e = entries.get(key);
       wanted.add(key);
-      if (!stale(e, v.scale, v.version)) continue;
-      const job = { key, doc: v.doc, index: i, scale: v.scale, version: v.version };
+      const scale = most.get(key) ?? v.scale;
+      if (!stale(e, scale, v.version)) continue;
+      const job = { key, doc: v.doc, index: i, scale, version: v.version };
       if (v.shown && d <= SEEN) {
-        if (!e) coarse.push({ ...job, scale: v.scale * COARSE });
+        if (!e) coarse.push({ ...job, scale: scale * COARSE });
         seen.push(job);
       } else (v.shown ? near : far).push([d, job]);
     }
@@ -81,6 +93,7 @@ export const pngBytes = (buf: ArrayBuffer) => {
 
 const entries = new Map<string, Entry>();
 const views = new Map<string, View>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const subs = new Set<() => void>();
 let limits = DEFAULT_LIMITS;
 let busy = false;
@@ -92,10 +105,13 @@ export const imageOf = (key: string) => entries.get(key)?.url || undefined;
 /** nur für Tests */
 export const _test = { entries, setRender: (f: typeof render) => (render = f), idle: () => !busy };
 
+/** Erst freigeben, wenn React das Bild getauscht hat: sonst lädt ein noch sichtbares <img> eine ungültige Adresse (ERR_FILE_NOT_FOUND) */
+const release = (url?: string) => url && setTimeout(() => URL.revokeObjectURL(url), 1000);
+
 function drop(keys: string[]) {
   for (const k of keys) {
     const e = entries.get(k);
-    if (e?.url) URL.revokeObjectURL(e.url);
+    release(e?.url);
     entries.delete(k);
   }
   if (keys.length) notify();
@@ -103,7 +119,16 @@ function drop(keys: string[]) {
 
 /** Ansicht anmelden/aktualisieren (`null` = weg, z. B. Tab geschlossen) */
 export function setView(name: string, v: View | null) {
-  if (v) views.set(name, v);
+  const old = views.get(name);
+  // Uhr läuft ab dem Verstecken; Änderungen an einem versteckten Tab starten sie nicht neu
+  const hidden = v && !v.shown, was = old && !old.shown;
+  if (!hidden) clearTimeout(timers.get(name));
+  else if (!was) timers.set(name, setTimeout(() => {
+    const now = views.get(name);
+    if (now) now.idle = true;
+    pump();
+  }, HIDDEN_MS));
+  if (v) views.set(name, hidden ? { ...v, idle: was && old.idle } : v);
   else views.delete(name);
   pump();
 }
@@ -137,9 +162,9 @@ function pump() {
     .then(({ url, bytes }) => {
       // grob nur ohne Eintrag geplant; beim Zoom bleibt das alte (gestreckte) Bild bis zum scharfen stehen
       const old = entries.get(job.key);
-      if (old?.url) URL.revokeObjectURL(old.url);
       entries.set(job.key, { url, scale: job.scale, version: job.version, bytes, used: performance.now() });
       notify();
+      release(old?.url);
     })
     .finally(() => {
       busy = false;

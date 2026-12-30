@@ -57,12 +57,12 @@ pub struct Anchor {
 /// Nur http/https, ASCII ohne Leer-/Steuerzeichen, Anführungszeichen und Shell-/Kommandozeilen-Metazeichen.
 /// Die Frontend-Adresse ist `new URL(…).href` (schon prozentkodiert); hier wird trotzdem alles erneut geprüft.
 pub fn web_url(s: &str) -> Result<&str, String> {
-    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).ok_or("nur http/https")?;
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).ok_or("NUR_HTTP")?;
     let ok = !rest.is_empty()
         && !rest.starts_with(['/', ':', '?', '#'])
         && s.len() <= 2048
         && s.bytes().all(|b| (0x21..=0x7e).contains(&b) && !br#""'`<>^|\{}"#.contains(&b));
-    if ok { Ok(s) } else { Err("ungültige Adresse".into()) }
+    if ok { Ok(s) } else { Err("UNGUELTIGE_ADRESSE".into()) }
 }
 
 /// Adresse im Standard-Browser öffnen: ohne Shell, die Adresse ist ein einzelnes Argument.
@@ -147,7 +147,7 @@ pub fn link(doc: &mut PdfDocument, from: i32, rect: [f32; 4], to: i32, x: f32, y
     let count = doc.page_count().map_err(err)?;
     let finite = rect.iter().chain([&x, &y]).all(|v| v.is_finite() && v.abs() < 1e5);
     if !(0..count).contains(&from) || !(0..count).contains(&to) || !finite || rect[2] - rect[0] < 1.0 || rect[3] - rect[1] < 1.0 {
-        return Err("ungültiger Link".into());
+        return Err("UNGUELTIGER_LINK".into());
     }
     add(doc, from, rect, to, y).map_err(err)?;
     let h = BACK / 2.0;
@@ -158,7 +158,7 @@ pub fn link(doc: &mut PdfDocument, from: i32, rect: [f32; 4], to: i32, x: f32, y
 /// leere Einträge und andere Subtypen überspringen, unlesbare Einträge mitzählen (nie löschen).
 pub fn unlink(doc: &mut PdfDocument, index: i32, n: usize) -> Result<(), String> {
     let page = doc.load_pdf_page(index).map_err(err)?;
-    let Some(annots) = page.object().get_dict("Annots").map_err(err)? else { return Err("Link nicht gefunden".into()) };
+    let Some(annots) = page.object().get_dict("Annots").map_err(err)? else { return Err("LINK_NICHT_GEFUNDEN".into()) };
     let mut annots = annots.resolve().map_err(err)?.unwrap_or(annots);
     let is_link = |annots: &mupdf::pdf::PdfObject, i: i32| -> Result<Option<bool>, Error> {
         let Some(e) = annots.get_array(i)? else { return Ok(None) };
@@ -175,7 +175,7 @@ pub fn unlink(doc: &mut PdfDocument, index: i32, n: usize) -> Result<(), String>
             _ => seen += 1,
         }
     }
-    Err("Link nicht gefunden".into())
+    Err("LINK_NICHT_GEFUNDEN".into())
 }
 
 #[cfg(test)]

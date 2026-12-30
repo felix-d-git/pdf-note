@@ -3,14 +3,16 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { imageOf, pageKey, subscribe, thumbKey, THUMB_W } from "./render";
 import { z } from "zod";
 import {
-  autoLayerFor, box, caretAt, drawItems, fixedWidth, FONT, hitTest, IMAGE_LOADED, inPolygon, isPara, lineHeight, makeSpace, MARKER_OPACITY, moveItem, newId, PARA0, recognize, rotateItem, dragShape,
+  autoLayerFor, box, caretAt, corner, localPoint, refit, drawItems, fixedWidth, FONT, hitTest, IMAGE_LOADED, inPolygon, isPara, lineHeight, makeSpace, MARKER_OPACITY, moveItem, newId, PARA0, recognize, rotateItem, dragShape,
   constrain, cutStroke, rotMatrix, scaleItem, shapeProps, scaleMatrix, smoothPt, layerOf, STROKES, TAGS, textRect, unionBox, type Crop, type InkPoint, type Item, type Layer, type Preset, type Rgb, type ShapeKind, type ShapeOpts, type Tag,
 } from "./ink";
 import { BetweenHorizontalStart, Check, CircleAlert, CircleHelp, ListTodo, ClipboardPaste, Copy, Crop as CropIcon, ImagePlus, RotateCw, Scissors, SendToBack, BringToFront, Move, SlidersHorizontal, SquareX, Trash, Type, X, type LucideIcon } from "lucide-react";
 import { ColorButton } from "./ColorPicker";
 import { CropBox, HANDLE_CURSOR, HANDLES } from "./Crop";
+import { errText } from "./errors";
 import { T } from "./i18n";
-import { IconBtn, useOutside } from "./ui";
+import { isGlobal } from "./keys";
+import { IconBtn, useOutside, Hit, HIT_PX } from "./ui";
 import { targetLayer } from "./layers";
 import { toolFor, type Settings, type Tool } from "./settings";
 import { CharLine, posAt, selRange, type Pos } from "./textsel";
@@ -86,7 +88,7 @@ type Gesture =
   | { t: "draw"; item: Item; hold: { x: number; y: number; timer: number; shape: ShapeKind | null; raw: Item | null; base: InkPoint[] | null } | null }
   | { t: "shape"; item: Item }
   /** `cut` (Teil-Radierer): Original-id → Restteile ([] = ganz weg); `at` = letzte Radierer-Position */
-  | { t: "erase"; ids: Set<number>; l: Layer; pen: boolean; cut: Map<number, Item[]> | null; at: [number, number] }
+  | { t: "erase"; ids: Set<number>; l: Layer; pen: boolean; cut: Map<number, Item[]> | null; at: [number, number]; path: [number, number][] }
   /** `fresh`: kein Editor war offen → Klick ohne Ziehen setzt Cursor (neues Textfeld/Absatz bearbeiten) */
   | { t: "lasso"; poly: [number, number][]; rect: boolean; fresh: boolean; add: number[] | null; l: Layer }
   | { t: "tsel"; a: Pos; b: Pos; x: number; y: number; moved: boolean; fresh: boolean }
@@ -122,13 +124,29 @@ const Para = z.object({
 type Para = z.infer<typeof Para>;
 /** Formularfeld der PDF (Backend `form_fields`); Wert `on` = angehakt, sonst „Off". */
 const Field = z.object({
-  xref: z.number(), kind: z.enum(["text", "check", "radio", "combo", "list"]), name: z.string(),
+  xref: z.number(), kind: z.enum(["text", "check", "radio", "combo", "list", "sig"]), name: z.string(),
   rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), value: z.string(), on: z.string(),
   options: z.array(z.tuple([z.string(), z.string()])), readonly: z.boolean(), multiline: z.boolean(),
+  /** Schriftgröße in pt, 0 = automatisch */
+  size: z.number().default(0),
 });
 type Field = z.infer<typeof Field>;
 type Rect4 = [number, number, number, number];
-const MM = 72 / 25.4;
+/** „Platz einfügen“: liegt `y` in einer Textzeile, an deren nähere Ober-/Unterkante rücken (höchstens 20 pt) */
+export function snapGap(lines: CharLine[], y: number): number {
+  const spans = lines.filter((l) => l.boxes.length).map((l) => [Math.min(...l.boxes.map((b) => b[1])), Math.max(...l.boxes.map((b) => b[3]))] as const);
+  // ineinanderragende Zeilen zu Blöcken verschmelzen, sonst landet die Kante mitten in der Nachbarzeile
+  const merged: [number, number][] = [];
+  for (const [a, b] of spans.sort((p, q) => p[0] - q[0])) {
+    const last = merged.at(-1);
+    if (last && a < last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  const hit = merged.find(([a, b]) => y > a && y < b);
+  if (!hit) return y;
+  const edge = y - hit[0] < hit[1] - y ? hit[0] : hit[1];
+  return Math.abs(edge - y) <= 20 ? edge : y;
+}
 /** Kleinste Feldseite beim Ziehen an den Griffen (pt) */
 const FIELD_MIN = 6;
 /** Feldrechteck nach Ziehen um (dx, dy) an Griff `h` ("move" = verschieben), in der Seite `size` gehalten. */
@@ -145,7 +163,31 @@ export function dragRect([x0, y0, x1, y1]: Rect4, h: string, dx: number, dy: num
     h.includes("s") ? cl(y1 + dy, y0 + FIELD_MIN, hh) : y1,
   ];
 }
-export interface NewField { kind: "text" | "check" | "combo"; name: string; rect: [number, number, number, number]; options: string[] }
+/** Schriftgröße (pt) eines Textfelds mit DA-Größe 0, wie MuPDF sie beim Speichern wählt (pdf-appearance.c, write_variable_text):
+ *  mehrzeilig 12, sonst so groß wie Breite und Höhe abzüglich 2× Padding (= 2× Rahmenbreite je Seite) zulassen.
+ *  ponytail: Rahmenbreite 1 = MuPDF-Vorgabe ohne /BS; abweichende Rahmen bräuchten `border` aus dem Backend */
+export function autoFontSize(w: number, h: number, width1pt: number, multiline: boolean): number {
+  if (multiline) return 12;
+  const pad = 4;
+  return Math.max(1, Math.min(h - pad, width1pt > 0 ? (w - pad) / width1pt : Infinity));
+}
+
+/** Textbreite bei Schriftgröße 1; eigenes Canvas, weil beim Rendern gemessen wird (keine Refs) */
+let widthCtx: CanvasRenderingContext2D | null | undefined;
+function textWidth1pt(s: string): number {
+  widthCtx ??= document.createElement("canvas").getContext("2d");
+  if (!widthCtx?.measureText) return s.length * 0.5;
+  widthCtx.font = `100px ${FONT}`;
+  return widthCtx.measureText(s).width / 100;
+}
+
+export const NewFieldZ = z.object({
+  kind: z.enum(["text", "multiline", "check", "combo"]), name: z.string(),
+  rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), options: z.array(z.string()),
+});
+export type NewField = z.infer<typeof NewFieldZ>;
+/** Vorschlag aus der Felderkennung, noch nicht in der PDF */
+export interface Proposal { id: number; page: number; f: NewField }
 /** Änderung an Absatz `para`; `size`/`font` nur, wenn gewählt (erzwingt Ersatzschrift). */
 export interface TextEdit {
   para: number; text: string; dx?: number; dy?: number; size?: number; font?: "sans" | "serif" | "mono";
@@ -210,7 +252,14 @@ export interface PageProps {
   onOrig: (edits: OrigEdit[], next: Item[], paras?: ParaMove) => void;
   onText: (edit: TextEdit) => void;
   onField: (xref: number, value: string) => void;
+  /** Absatz-Editor wurde durch Seitenänderung geschlossen: getippter Text (Index gilt nicht mehr) */
+  onLost?: (text: string) => void;
   onNewField: (f: NewField) => void;
+  /** Formular-Werkzeug: `true` = Felder bearbeiten (Griffe, neu aufziehen), sonst nur ausfüllen */
+  formEdit?: boolean;
+  proposals?: Proposal[];
+  /** Vorschlag ändern, übernehmen oder ablehnen */
+  onProposal?: (id: number, a: "accept" | "reject" | NewField) => void;
   hits: Hit[];
   /** Link-Werkzeug wartet auf das Ziel */
   linking: boolean;
@@ -232,6 +281,8 @@ export interface PageProps {
   onRedact: (r: [number, number, number, number] | null) => void;
   /** Unterschrift/Initialen per Klick an (x, y) platzieren */
   onSign: (kind: "sign" | "initials", x: number, y: number) => void;
+  /** Kurzer Hinweis, warum eine Geste nichts bewirkt hat */
+  onNotice?: (msg: string) => void;
 }
 
 /** PDF-Absätze (Indizes wie `text_paragraphs`) um dx/dy verschieben bzw. löschen – gemeinsam mit Original-Objekten ein Schritt */
@@ -242,12 +293,15 @@ export type Cmd = "cut" | "copy" | "paste" | "delete" | "front" | "back" | "imag
 export const TAG_ICON: Record<Tag, LucideIcon> = { important: CircleAlert, question: CircleHelp, task: ListTodo };
 
 /** Griffleiste oben (verschieben, Klick wählt als Objekt) + Breitengriff rechts; Attributwert = Id/Absatz */
-const grips = (grip: string, width: string, id: number) => (
+const grips = (grip: string, width: string, id: number, sized = true) => (
   <>
     <span {...{ [`data-${grip}`]: id }} title={T.move}
-      className="pointer-events-auto absolute -top-2.5 left-0 h-2 w-full cursor-move rounded-xs bg-accent/50" />
-    <span {...{ [`data-${width}`]: id }} title={T.width}
-      className="pointer-events-auto absolute top-0 -right-2 h-full w-1.5 cursor-ew-resize rounded-xs bg-accent/50" />
+      className="pointer-events-auto absolute -top-2.5 left-0 h-2 w-full cursor-move rounded-xs bg-accent/50">
+      {/* 24 px hoch, nur nach oben: der Text darunter bleibt anklickbar */}
+      <span data-hit className="absolute" style={{ top: 8 - HIT_PX, bottom: 0, left: 0, right: 0, minWidth: HIT_PX }} />
+    </span>
+    {sized && <span {...{ [`data-${width}`]: id }} title={T.width}
+      className="pointer-events-auto absolute top-0 -right-2 h-full w-1.5 cursor-ew-resize rounded-xs bg-accent/50 before:absolute before:top-1/2 before:-right-4 before:-left-0.5 before:h-full before:min-h-6 before:-translate-y-1/2 before:content-['']" />}
   </>
 );
 
@@ -323,7 +377,7 @@ export function PageView(p: PageProps) {
     points: [[x0, y0, 0.5], [x1, y1, 0.5]], text: "",
   })) : [];
   // Textabsätze (Klick bearbeitet) und Zeichen inkl. OCR-Text (Ziehen markiert, Marker rastet ein), je Stand
-  const textOn = visible && (p.layer === 1 || tool === "lasso" || tool === "marker" || p.penTool === "marker");
+  const textOn = visible && (p.layer === 1 || tool === "lasso" || tool === "space" || tool === "marker" || p.penTool === "marker");
   const [paras, setParas] = useState<{ v: number; list: Para[]; chars: CharLine[] }>({ v: -1, list: [], chars: [] });
   // bearbeiteter Absatz: Index, Verschiebung und feste Breite aus Griffleiste/Breitengriff
   const [pedit, setPedit] = useState<{ i: number; dx: number; dy: number; w?: number }>();
@@ -333,6 +387,12 @@ export function PageView(p: PageProps) {
     setPeditKey(`${version}/${p.layer}`);
     setPedit(undefined);
   }
+  const draft = useRef<string>(undefined);
+  useEffect(() => {
+    const t = draft.current;
+    draft.current = undefined;
+    if (t !== undefined) p.onLost?.(t);
+  }, [version, p.layer]); // eslint-disable-line react-hooks/exhaustive-deps -- nur beim Schließen durch Stand/Ebene
   useEffect(() => {
     if (!textOn) return;
     let live = true;
@@ -347,18 +407,25 @@ export function PageView(p: PageProps) {
   // Formularfelder: alte Liste bleibt bis zur neuen stehen, sonst verlieren die Eingaben nach jedem Wert den Fokus (Tab)
   const [fields, setFields] = useState<Field[]>([]);
   const [newf, setNewf] = useState<NewField["rect"]>();
+  const [newKind, setNewKind] = useState("text");
   /** Feld mit Fokus/Rechtsklick: zeigt die Mini-Leiste zum Löschen */
   const [selF, setSelF] = useState<number>();
-  /** Feld per Klick statt Ziehen angelegt → Größe folgt der Feldart */
-  const newClick = useRef(false);
+  /** Vorschlag, dessen Eigenschaften offen sind */
+  const [selP, setSelP] = useState<number>();
   const formOn = tool === "form" && visible;
+  // für sichtbare Seiten immer laden: Felder werden in jedem Werkzeug hinterlegt
   useEffect(() => {
-    if (!formOn) return;
+    if (!visible) return;
     let live = true;
-    invoke("form_fields", { id: doc, index }).then((r) => live && setFields(z.array(Field).parse(r)), () => live && setFields([]));
+    invoke("form_fields", { id: doc, index }).then((r) => z.array(Field).parse(r)).then((l) => live && setFields(l), () => live && setFields([]));
     return () => void (live = false);
-  }, [doc, index, version, formOn]);
-  const flist = formOn ? fields : [];
+  }, [doc, index, version, visible]);
+  const flist = formOn ? fields.filter((f) => f.kind !== "sig") : [];
+  // Hinterlegung (nur HTML, nie in PDF/Druck) für alles, was gerade kein Eingabeelement ist
+  const marks = visible ? fields.filter((f) => !formOn || f.kind === "sig") : [];
+  /** Feld, dessen Erklärung gezeigt wird (Hover, Fokus, Klick mit Auswahl) */
+  const [ftip, setFtip] = useState<number>();
+  const markAt = (x: number, y: number) => marks.findLast(({ rect: [x0, y0, x1, y1] }) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
   // Anker-Links (nur Link-Werkzeug), je Stand
   const [anchors, setAnchors] = useState<{ v: number; list: Anchor[] }>({ v: -1, list: [] });
   const linkOn = tool === "link" && visible;
@@ -416,12 +483,6 @@ export function PageView(p: PageProps) {
   // Rechtsklick-Menü an Stelle (pt); `on` = worauf geklickt wurde
   const [menu, setMenu] = useState<{ x: number; y: number; on: "sel" | "empty" | "text" }>();
   useOutside(!!menu, (t) => !!t.closest("[data-menu]"), () => setMenu(undefined));
-  useEffect(() => {
-    if (!menu) return;
-    const key = (e: KeyboardEvent) => void (e.key === "Escape" && setMenu(undefined));
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, [menu]);
   // Zahnrad der Mini-Leiste: zu, sobald sich die Auswahl ändert
   const [gear, setGear] = useState(false);
   const [gearKey, setGearKey] = useState(selected.join());
@@ -520,6 +581,7 @@ export function PageView(p: PageProps) {
     c.at = [x, y];
     for (let k = 1; k <= n; k++) {
       const ex = x0 + ((x - x0) * k) / n, ey = y0 + ((y - y0) * k) / n;
+      c.path.push([ex, ey]);
       for (const it of items) {
         if (layerOf(it) !== c.l || c.ids.has(it.id)) continue;
         // Stift-Radierer: nur Striche und Hervorhebungen; Textfelder, Formen, Bilder nur per Auswahl
@@ -567,8 +629,8 @@ export function PageView(p: PageProps) {
   });
   /** Textfeld öffnen, Cursor an die Klickstelle; Ziehen markiert weiter (`fsel`) */
   const openText = (e: React.PointerEvent, it: Item, x: number, y: number) => {
-    const { x0, y0, x1 } = box(it);
-    const k = caretAt(it.text, it.size, x1 - x0, x - x0, y - y0, measurer(it.size));
+    const { x0, x1 } = box({ ...it, rot: 0 });
+    const k = caretAt(it.text, it.size, x1 - x0, ...localPoint(it, x, y), measurer(it.size));
     const ctx = ctx2d();
     caret.current = [k, k];
     textDown.current = true;
@@ -602,6 +664,7 @@ export function PageView(p: PageProps) {
   // Stift-Spitze/linke Maustaste nach Werkzeug, gebundene Stifttasten temporär; Finger geht an den Scroll-Container.
   const down = (e: React.PointerEvent) => {
     const tgt = e.target as Element;
+    setFtip(undefined);
     // Strg+Klick öffnet einen Link unter dem Zeiger; einfacher Klick bleibt Cursor/Auswahl
     if (e.ctrlKey && e.button === 0 && e.pointerType !== "touch" && !tgt.closest("textarea, [data-pedit], [data-field]")) {
       const [lx, ly] = pt(e);
@@ -629,10 +692,12 @@ export function PageView(p: PageProps) {
     const px = pt(e)[0];
     const t = t0 && t0 !== "redact" && px < SPACE_EDGE_PX / zoom ? "space" : t0;
     if (!t || g.current) return;
+    // Ausfüllen: ein Klick ins Leere tut nichts
+    if (t === "form" && !p.formEdit) return;
     // Stift zeichnet, markiert, radiert und wählt nur auf Ebene 3 – unabhängig von der gewählten Ebene
     const pen3 = e.pointerType === "pen" && (t === "pen" || t === "marker" || t === "eraser" || t === "lasso");
     const lt = pen3 ? 3 : targetLayer(t, p.layer);
-    if (lt && p.locked?.(lt)) return;
+    if (lt && p.locked?.(lt)) return p.onNotice?.(T.layerIsLocked(lt));
     setMenu(undefined);
     setGhost(undefined);
     // Auswahl einer anderen Ebene fasst der Stift nicht an (onLayer hebt sie auf)
@@ -741,7 +806,7 @@ export function PageView(p: PageProps) {
       g.current = { t: "draw", item, hold: { x, y, timer: 0, shape: null, raw: null, base: null } };
       armHold(x, y);
     } else if (t === "eraser") {
-      g.current = { t: "erase", ids: new Set(), l: L === 1 ? 3 : L, pen: pen3, cut: p.opts.partial ? new Map() : null, at: [x, y] };
+      g.current = { t: "erase", ids: new Set(), l: L === 1 ? 3 : L, pen: pen3, cut: p.opts.partial ? new Map() : null, at: [x, y], path: [] };
       eraseAt(x, y);
       redraw();
     } else if (t === "lasso") {
@@ -750,7 +815,7 @@ export function PageView(p: PageProps) {
       g.current = at ? { t: "tsel", a: at, b: at, x, y, moved: false, fresh } : { t: "lasso", poly: [[x, y]], rect: mouse, fresh, add: add ? selected : null, l: L };
       rerender();
     } else if (t === "space") {
-      g.current = { t: "space", y, dy: 0 };
+      g.current = { t: "space", y: snapGap(clist, y), dy: 0 };
       rerender();
     } else {
       g.current = { t: "shape", item: { ...make(t, preset, q, false), ...shapeProps(t, p.opts), points: [q, q] } };
@@ -768,6 +833,8 @@ export function PageView(p: PageProps) {
     }
     if (!c) {
       const [x, y] = pt(e);
+      // Stift-Hover zeigt keine Erklärung
+      setFtip(e.pointerType === "pen" ? undefined : markAt(x, y)?.xref);
       if (e.ctrlKey && e.pointerType !== "touch") {
         loadLk();
         const hit = linkAt(x, y);
@@ -782,7 +849,8 @@ export function PageView(p: PageProps) {
       }
       // Rahmen um Textfeld/Absatz unter der Maus; Rand großzügig, damit Griffleiste/Breitengriff erreichbar bleiben
       const lasso = (e.pointerType === "pen" ? p.penTool : tool) === "lasso";
-      setHovT(lasso ? textAt(x, y, 8 / zoom)?.id : undefined);
+      // über der Greiffläche der Griffe (ragt über den Rand hinaus) bleibt der Rahmen stehen
+      if (!(e.target as Element).closest("[data-tgrip], [data-twidth]")) setHovT(lasso ? textAt(x, y, 8 / zoom)?.id : undefined);
       setHovP(lasso && p.layer === 1 && !pedit ? paraAt(x, y) : -1);
       return;
     }
@@ -837,8 +905,8 @@ export function PageView(p: PageProps) {
         c.dy = Math.min(Math.max(0, y - c.y), MAX_PAGE_H - size[1]);
         break;
       case "fsel": {
-        const { x0, y0, x1 } = box(c.it);
-        const b = caretAt(c.it.text, c.it.size, x1 - x0, x - x0, y - y0, measurer(c.it.size));
+        const { x0, x1 } = box({ ...c.it, rot: 0 });
+        const b = caretAt(c.it.text, c.it.size, x1 - x0, ...localPoint(c.it, x, y), measurer(c.it.size));
         ta.current?.setSelectionRange(Math.min(c.a, b), Math.max(c.a, b), b < c.a ? "backward" : "forward");
         return;
       }
@@ -887,6 +955,11 @@ export function PageView(p: PageProps) {
       case "erase":
         if (c.cut?.size) p.onCut(c.cut);
         else if (c.ids.size) p.onRemove([...c.ids]);
+        else {
+          // nichts getroffen: erst jetzt (nicht je Bewegung) nachsehen, ob dort etwas auf einer anderen Ebene liegt
+          const other = items.findLast((it) => layerOf(it) !== c.l && c.path.some(([x, y]) => hitTest(it, x, y, ERASER_PX / zoom)));
+          if (other) p.onNotice?.(T.otherLayer(layerOf(other)));
+        }
         break;
       case "lasso": {
         const [x0, y0] = c.poly[0] ?? [0, 0];
@@ -900,7 +973,10 @@ export function PageView(p: PageProps) {
         const base = c.add ?? [];
         p.onSelect(index, !c.add ? hit : far ? [...new Set([...base, ...hit])] : hit.some((i) => base.includes(i)) ? base.filter((i) => !hit.includes(i)) : [...base, ...hit]);
         // Klick ins Leere setzt den Cursor (Maus: Ebene 2, auf Ebene 1 nach 2); das Feld entsteht erst mit dem ersten Zeichen
-        if (!far && c.fresh && !c.add && !hit.length && e.pointerType !== "pen") {
+        // Klick auf ein Formularfeld: kein loses Textfeld darüber, sondern die Erklärung
+        const field = !far && !hit.length && e.pointerType !== "pen" ? markAt(x0, y0) : undefined;
+        if (field) setFtip(field.xref);
+        else if (!far && c.fresh && !c.add && !hit.length && e.pointerType !== "pen") {
           if (p.layer === 1) p.onLayer(2);
           caret.current = [0, 0];
           setEdit({ item: make("text", preset, [x0, y0, 0.5], false), isNew: true });
@@ -949,11 +1025,11 @@ export function PageView(p: PageProps) {
         if (pedit) setPedit({ ...pedit, dx: pedit.dx + c.dx, dy: pedit.dy + c.dy });
         break;
       case "field":
-        newClick.current = !(Math.abs(c.dx) * zoom > 3 && Math.abs(c.dy) * zoom > 3);
-        // Klick: Textfeld-Größe (60 × 8 mm), in der Seite gehalten
-        setNewf(newClick.current
-          ? dragRect([c.x, c.y, c.x + 60 * MM, c.y + 8 * MM], "move", 0, 0, size)
-          : [Math.min(c.x, c.x + c.dx), Math.min(c.y, c.y + c.dy), Math.max(c.x, c.x + c.dx), Math.max(c.y, c.y + c.dy)]);
+        // neues Feld nur durch Aufziehen, nie durch bloßen Klick
+        if (Math.abs(c.dx) * zoom > 3 && Math.abs(c.dy) * zoom > 3) {
+          setNewKind("text");
+          setNewf([Math.min(c.x, c.x + c.dx), Math.min(c.y, c.y + c.dy), Math.max(c.x, c.x + c.dx), Math.max(c.y, c.y + c.dy)]);
+        }
         break;
       case "fbox":
         if (Math.hypot(c.dx, c.dy) * zoom > 1) p.onPlaceField(c.xref, dragRect(c.r, c.h, c.dx, c.dy, size));
@@ -1014,9 +1090,8 @@ export function PageView(p: PageProps) {
     if (keep) p.onSelect(index, [item.id]);
     if (text === item.text) return;
     const ctx = ctx2d();
-    const { x0, y0 } = box(item);
-    const points = ctx ? textRect(ctx, text, item.size, x0, y0, fixed) : item.points;
-    const next = { ...item, text, points };
+    const { x0, y0 } = box({ ...item, rot: 0 });
+    const next = ctx ? refit({ ...item, text }, textRect(ctx, text, item.size, x0, y0, fixed)) : { ...item, text };
     if (isNew) p.onAdd(next);
     else p.onReplace([next]);
   };
@@ -1041,6 +1116,7 @@ export function PageView(p: PageProps) {
     const pe = pedit;
     const para = pe && plist[pe.i];
     setPedit(undefined);
+    draft.current = undefined;
     if (!pe || !para) return;
     const edit = paraEdit(f, pe, para);
     if (edit) p.onText(edit);
@@ -1051,9 +1127,7 @@ export function PageView(p: PageProps) {
     const d = new FormData(f);
     const kind = String(d.get("kind"));
     const options = String(d.get("options") ?? "").split("\n").map((o) => o.trim()).filter(Boolean);
-    // Checkbox per Klick: 5 × 5 mm statt Textfeld-Größe
-    const rect = newf && newClick.current && kind === "check" ? dragRect([newf[0], newf[1], newf[0] + 5 * MM, newf[1] + 5 * MM], "move", 0, 0, size) : newf;
-    if (rect && (kind === "text" || kind === "check" || kind === "combo")) p.onNewField({ kind, name: String(d.get("name") ?? "").trim(), rect, options });
+    if (newf && (kind === "text" || kind === "check" || kind === "combo")) p.onNewField({ kind, name: String(d.get("name") ?? "").trim(), rect: newf, options });
   };
   const fieldBox = gs?.t === "field" || gs?.t === "link" || gs?.t === "redact" ? { left: Math.min(gs.x, gs.x + gs.dx) * zoom, top: Math.min(gs.y, gs.y + gs.dy) * zoom, width: Math.abs(gs.dx) * zoom, height: Math.abs(gs.dy) * zoom } : null;
 
@@ -1077,8 +1151,8 @@ export function PageView(p: PageProps) {
     p.onReplace(sel.filter((it) => it.id >= 0 && it.kind !== "image").map((it) => {
       const n = { ...it, ...f };
       if (it.kind !== "text" || !ctx?.measureText) return n;
-      const { x0, y0 } = box(it);
-      return { ...n, points: textRect(ctx, n.text, n.size, x0, y0, fixedWidth(ctx, it)) };
+      const { x0, y0 } = box({ ...it, rot: 0 });
+      return refit(n, textRect(ctx, n.text, n.size, x0, y0, fixedWidth(ctx, it)));
     }));
   };
   // natives `change` (Loslassen/Schließen/Enter) statt Reacts `input`: ein Undo-Schritt je Änderung, nicht je Mausbewegung
@@ -1134,6 +1208,7 @@ export function PageView(p: PageProps) {
         setLinkTip(undefined);
         setHover(undefined);
         setOverSel(false);
+        setFtip(undefined);
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1158,6 +1233,21 @@ export function PageView(p: PageProps) {
       }}
     >
       {url && <img src={url} alt="" draggable={false} className="absolute inset-0 h-full w-full select-none" />}
+      {/* Formularfelder: pointer-events-none fängt nie Stift/Marker/Radierer/Lasso ab, bleibt aber per Tab fokussierbar */}
+      {marks.map((f) => {
+        const [x0, y0, x1, y1] = f.rect;
+        const filled = f.kind === "check" || f.kind === "radio" ? f.value === f.on : f.kind !== "sig" && f.value !== "";
+        return (
+          <div key={`m${f.xref}`} data-fmark={f.kind} tabIndex={0} role="note" aria-label={T.fieldHint(f.kind, f.name, f.readonly)}
+            className={`pointer-events-none absolute rounded-xs outline-none focus:ring-2 focus:ring-accent ${f.readonly ? "bg-neutral-500/20" : filled ? "bg-accent/5" : "bg-accent/10"}`}
+            style={{ left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom }}
+            onFocus={() => setFtip(f.xref)} onBlur={() => setFtip(undefined)} />
+        );
+      })}
+      {marks.filter((f) => f.xref === ftip).map((f) => (
+        <div key={`p${f.xref}`} role="tooltip" className="pointer-events-none absolute z-30 w-max max-w-xs rounded-xs border border-line bg-surface px-2 py-1 text-xs text-ink shadow-raised"
+          style={{ left: Math.max(0, Math.min(f.rect[0] * zoom, w - 320)), top: f.rect[3] * zoom + 6 }}>{T.fieldHint(f.kind, f.name, f.readonly)}</div>
+      ))}
       {/* Canvas nur für sichtbare Seiten: volle Auflösung je Seite kostet sonst bei hohem Zoom zu viel Speicher.
           multiply: Textmarker färbt Text nicht ab (wie Highlight in der PDF) */}
       {visible && <canvas
@@ -1184,21 +1274,26 @@ export function PageView(p: PageProps) {
         >
           {(hasPara ? [] : HANDLES).map((k) => (
             <span key={k} data-handle={k}
-              className="pointer-events-auto absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-white bg-accent"
+              className="pointer-events-auto absolute z-[1] h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-white bg-accent"
               style={{
                 left: k.includes("w") ? 0 : k.includes("e") ? "100%" : "50%", top: k.includes("n") ? 0 : k.includes("s") ? "100%" : "50%",
                 cursor: `${HANDLE_CURSOR[k] ?? "move"}-resize`,
-              }} />
+              }}>
+              {/* Textfeld: oben liegt die Verschiebeleiste, der n-Griff deckt sie nicht zu (Höhe zieht der s-Griff) */}
+              {!(k === "n" && sel.length === 1 && sel[0]?.kind === "text") && <Hit side={k} size={10} />}
+            </span>
           ))}
           {rotatable && (
             <span data-handle="rot" title={`${T.turn} (${T.shift}: 15°)`}
-              className="pointer-events-auto absolute -top-6 left-1/2 h-3 w-3 -translate-x-1/2 cursor-grab rounded-full border border-white bg-accent" />
+              className="pointer-events-auto absolute -top-9 left-1/2 h-3 w-3 -translate-x-1/2 cursor-grab rounded-full border border-white bg-accent">
+              <Hit side="n" size={12} />
+            </span>
           )}
         </div>
       )}
       {/* Mini-Leiste: über der Auswahl (über dem Drehgriff), ohne Platz darüber darunter; beim Ziehen weg */}
       {sb && !cropIt && !gs && !edit && !menu && (() => {
-        const above = sb.y0 * zoom - (rotatable ? 30 : 6) - 34;
+        const above = sb.y0 * zoom - (rotatable ? 42 : 6) - 34;
         return (
           <div data-pedit data-menu role="toolbar" aria-label={T.selection}
             className="absolute z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-sm border border-line bg-surface p-0.5 shadow-raised"
@@ -1220,12 +1315,12 @@ export function PageView(p: PageProps) {
                 {gear && first && (
                   <div className="absolute top-8 left-0 flex w-max items-center gap-2 rounded-sm border border-line bg-surface p-2 shadow-raised">
                     <input type="range" min={0.5} max={30} step={0.5} title={T.size} aria-label={T.size} defaultValue={first.size} key={`g${first.id}${first.size}`}
-                      data-restyle="size" className="w-28" />
+                      data-restyle="size" className="h-6 w-28" />
                     <ColorButton label={shapes ? T.stroke : T.color} value={first.color} {...picker("color")} />
                     {shapes && <ColorButton label={T.fill} value={first.fill} none {...picker("fill")} />}
                     {shapes && (
                       <input type="range" min={5} max={100} step={5} title={T.opacity} aria-label={T.opacity} defaultValue={Math.round(first.opacity * 100)}
-                        key={`o${first.id}${first.opacity}`} data-restyle="opacity" className="w-20" />
+                        key={`o${first.id}${first.opacity}`} data-restyle="opacity" className="h-6 w-20" />
                     )}
                   </div>
                 )}
@@ -1322,14 +1417,17 @@ export function PageView(p: PageProps) {
           return (
             <div key={`t${it.id}`} className="pointer-events-none absolute border border-accent/40"
               style={{ left: b.x0 * zoom - 1, top: b.y0 * zoom - 1, width: (b.x1 - b.x0) * zoom + 2, height: (b.y1 - b.y0) * zoom + 2 }}>
-              {grips("tgrip", "twidth", it.id)}
+              {/* gedreht: kein Breitengriff (zöge in Seitenachsen) */}
+              {grips("tgrip", "twidth", it.id, !it.rot)}
             </div>
           );
         })}
       {/* Felder in PDF-Reihenfolge → Tab springt zum nächsten; Haken/Punkt zeigt das Seitenbild, Eingabe liegt unsichtbar darüber */}
       {flist.map((f) => {
         const [x0, y0, x1, y1] = f.rect;
-        const style = { left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, fontSize: Math.min(12 * zoom, (y1 - y0) * zoom * 0.7) };
+        // Auswahlfelder höchstens 12 pt: die Größe gilt dort auch für die Optionen
+        const autoSize = (v: string) => Math.min(autoFontSize(x1 - x0, y1 - y0, textWidth1pt(v), f.multiline), f.kind === "text" ? Infinity : 12);
+        const style = { left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, fontSize: (f.size || autoSize(f.value)) * zoom, fontFamily: "Helvetica, Arial, sans-serif" };
         const cls = "absolute rounded-xs outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed";
         const key = `${f.xref}:${f.value}`;
         const commit = (v: string) => v !== f.value && p.onField(f.xref, v);
@@ -1344,7 +1442,7 @@ export function PageView(p: PageProps) {
           },
         };
         const del = (e: React.KeyboardEvent) => {
-          if (e.key !== "Delete" || f.readonly) return;
+          if (e.key !== "Delete" || f.readonly || !p.formEdit) return;
           e.preventDefault();
           e.stopPropagation();
           p.onDeleteField(f.xref);
@@ -1354,7 +1452,7 @@ export function PageView(p: PageProps) {
             // gesteuert + Key ohne Wert: Radio-Gruppe teilt den Wert, sonst verlöre jeder Knopf der Gruppe den Fokus
             <input key={f.xref} data-field type={f.kind === "check" ? "checkbox" : "radio"} name={`f${doc}-${index}-${f.name}`} title={f.name}
               checked={f.value === f.on} disabled={f.readonly} className={`${cls} cursor-pointer appearance-none bg-accent/10`} style={style} {...pick} onKeyDown={del}
-              onChange={(e) => commit(e.currentTarget.checked ? f.on : "Off")} />
+              onChange={(e) => !p.formEdit && commit(e.currentTarget.checked ? f.on : "Off")} />
           );
         }
         if (f.kind === "combo" || f.kind === "list") {
@@ -1368,20 +1466,26 @@ export function PageView(p: PageProps) {
         }
         const Tag = f.multiline ? "textarea" : "input";
         return (
-          <Tag key={key} data-field title={f.name} defaultValue={f.value} disabled={f.readonly} className={`${cls} resize-none bg-white px-0.5 text-black`} style={style}
+          <Tag key={key} data-field title={f.name} defaultValue={f.value} disabled={f.readonly} readOnly={p.formEdit} className={`${cls} resize-none bg-white px-0.5 text-black`} style={style}
             onFocus={pick.onFocus} onContextMenu={pick.onContextMenu}
+            onInput={(e: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+              if (!f.size) e.currentTarget.style.fontSize = `${autoSize(e.currentTarget.value) * zoom}px`;
+            }}
             onBlur={(e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
               pick.onBlur();
               commit(e.currentTarget.value);
             }}
             onKeyDown={(e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-              if (e.key === "Escape") e.currentTarget.value = f.value;
+              if (e.key === "Escape") {
+                e.currentTarget.value = f.value;
+                e.currentTarget.style.fontSize = `${style.fontSize}px`;
+              }
               if (e.key === "Escape" || (e.key === "Enter" && (!f.multiline || e.ctrlKey))) e.currentTarget.blur();
             }} />
         );
       })}
       {/* gewähltes Feld: 8 Griffe + Verschiebe-Griff; mousedown abgefangen, sonst verliert das Feld den Fokus (und die Auswahl) */}
-      {flist.filter((f) => f.xref === selF && !f.readonly).map((f) => {
+      {flist.filter((f) => p.formEdit && f.xref === selF && !f.readonly).map((f) => {
         const [x0, y0, x1, y1] = gs?.t === "fbox" && gs.xref === f.xref ? dragRect(gs.r, gs.h, gs.dx, gs.dy, size) : f.rect;
         return (
           <div key={`d${f.xref}`} onMouseDown={(e) => e.preventDefault()}>
@@ -1393,13 +1497,55 @@ export function PageView(p: PageProps) {
                   style={{
                     left: k.includes("w") ? 0 : k.includes("e") ? "100%" : "50%", top: k.includes("n") ? 0 : k.includes("s") ? "100%" : "50%",
                     cursor: `${HANDLE_CURSOR[k]}-resize`, touchAction: "none",
-                  }} />
+                  }}>
+                  <Hit side={k} size={10} />
+                </span>
               ))}
             </div>
-            <div className="absolute z-10 flex flex-col rounded-xs border border-line bg-surface shadow-raised" style={{ left: x1 * zoom + 8, top: y0 * zoom }}>
+            <div className="absolute z-10 flex flex-col rounded-xs border border-line bg-surface shadow-raised" style={{ left: x1 * zoom + 3 + HIT_PX - 2, top: y0 * zoom }}>
               <span data-fgrip="move" title={T.move} aria-label={T.move} className={`${ICON} cursor-move`} style={{ touchAction: "none" }}><Move size={16} aria-hidden /></span>
               <IconBtn data-pedit icon={Trash} label={T.del} keys="Entf" className={ICON} onClick={() => p.onDeleteField(f.xref)} />
             </div>
+          </div>
+        );
+      })}
+      {/* erkannte Felder: gestrichelt, erst nach Übernehmen in der PDF */}
+      {formOn && p.proposals?.map(({ id, f }) => {
+        const [x0, y0, x1, y1] = f.rect;
+        const set = (patch: Partial<NewField>) => p.onProposal?.(id, { ...f, ...patch });
+        return (
+          <div key={`s${id}`} data-pedit onKeyDown={(e) => {
+            if (!isGlobal(e)) e.stopPropagation();
+            if (e.key === "Escape") setSelP(undefined);
+          }}>
+            <button type="button" data-proposal aria-label={T.proposal(f.name)} title={f.name} aria-expanded={selP === id}
+              className="absolute rounded-xs border-2 border-dashed border-emerald-600 bg-emerald-600/10 focus:ring-2 focus:ring-accent"
+              style={{ left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom }}
+              onClick={() => setSelP(selP === id ? undefined : id)} />
+            {selP === id && (
+              <div className="absolute z-20 flex w-56 flex-col gap-1 rounded-xs border border-line bg-surface p-2 text-sm text-ink shadow-raised"
+                style={{ left: Math.max(0, Math.min(x0 * zoom, w - 224)), top: y1 * zoom + 4 }}>
+                <input aria-label={T.fieldName} value={f.name} onChange={(e) => set({ name: e.target.value })} className="rounded-xs border border-line bg-transparent p-1" />
+                <select aria-label={T.fieldKind} value={f.kind} onChange={(e) => set({ kind: e.target.value as NewField["kind"] })} className="rounded-xs border border-line bg-transparent">
+                  {(["text", "multiline", "check"] as const).map((k) => <option key={k} value={k}>{T.fieldKinds[k]}</option>)}
+                </select>
+                {/* ponytail: Größe per Zahl; Ziehen/Verschieben geht nach dem Übernehmen mit den Griffen */}
+                {([[T.width, 0, 2], [T.height, 1, 3]] as const).map(([label, o, i]) => (
+                  <label key={i} className="flex items-center justify-between gap-2">{label} (pt)
+                    <input type="number" min={FIELD_MIN} value={Math.round(f.rect[i] - f.rect[o])} className="w-20 rounded-xs border border-line bg-transparent p-1"
+                      onChange={(e) => {
+                        const n = Number(e.target.value), r: Rect4 = [...f.rect];
+                        if (n >= FIELD_MIN) r[i] = Math.min(f.rect[o] + n, size[o]);
+                        set({ rect: r });
+                      }} />
+                  </label>
+                ))}
+                <div className="flex justify-end gap-2">
+                  <IconBtn icon={X} label={T.reject} text className="inline-flex items-center gap-1" onClick={() => p.onProposal?.(id, "reject")} />
+                  <IconBtn icon={Check} label={T.accept} text className="inline-flex items-center gap-1 text-accent" onClick={() => p.onProposal?.(id, "accept")} />
+                </div>
+              </div>
+            )}
           </div>
         );
       })}
@@ -1418,16 +1564,16 @@ export function PageView(p: PageProps) {
       {alist.map(({ rect: [x0, y0, x1, y1], page }, n) => page >= 0 && (
         <div key={`l${n}`} className="pointer-events-none absolute border border-dashed border-accent bg-accent/10"
           style={{ left: x0 * zoom, top: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom }}>
-          <span className="absolute -top-4 left-0 font-mono text-[10px] whitespace-nowrap text-accent">→ S. {page + 1}</span>
+          <span className="absolute -top-4 left-0 font-mono text-[10px] whitespace-nowrap text-accent">→ {T.pageShort(page + 1)}</span>
           <IconBtn data-pedit icon={X} label={T.unlink} onClick={() => p.onUnlink(n)}
-            className="pointer-events-auto absolute -top-2 -right-2 grid h-4 w-4 place-items-center rounded-full bg-accent text-white [&>svg]:size-3" />
+            className="pointer-events-auto absolute -top-3 -right-3 grid h-6 w-6 place-items-center text-white [&>svg]:size-4 [&>svg]:rounded-full [&>svg]:bg-accent [&>svg]:p-0.5" />
         </div>
       ))}
       {fieldBox && (
         <div className={`pointer-events-none absolute border border-dashed ${gs?.t === "redact" ? "border-black bg-black/50" : "border-accent"}`}
           style={fieldBox} />
       )}
-      {newf && (
+      {newf && formOn && p.formEdit && (
         <>
           <div className="pointer-events-none absolute border border-dashed border-accent"
             style={{ left: newf[0] * zoom, top: newf[1] * zoom, width: (newf[2] - newf[0]) * zoom, height: (newf[3] - newf[1]) * zoom }} />
@@ -1440,17 +1586,23 @@ export function PageView(p: PageProps) {
               submitField(e.currentTarget);
             }}
             onKeyDown={(e) => {
-              e.stopPropagation(); // Werkzeug-Kürzel gehören dem Formular
+              if (!isGlobal(e)) e.stopPropagation(); // Werkzeug-Kürzel gehören dem Formular
               if (e.key === "Escape") setNewf(undefined);
             }}
           >
-            <select name="kind" defaultValue="text" className="rounded-xs border border-line bg-transparent">
-              <option value="text">Textfeld</option>
-              <option value="check">Checkbox</option>
-              <option value="combo">Auswahlliste</option>
+            <select name="kind" value={newKind} onChange={(e) => setNewKind(e.currentTarget.value)} className="rounded-xs border border-line bg-transparent">
+              <option value="text">{T.fieldKinds.text}</option>
+              <option value="check">{T.checkbox}</option>
+              <option value="combo">{T.comboList}</option>
             </select>
-            <input name="name" required autoFocus placeholder={T.fieldName} className="rounded-xs border border-line bg-transparent p-1" />
-            <textarea name="options" rows={3} placeholder={T.fieldOptions} className="resize-y rounded-xs border border-line bg-transparent p-1" />
+            {/* ponytail: „vergeben" kennt nur die Felder dieser Seite; andere Seiten meldet das Backend */}
+            <input name="name" required autoFocus placeholder={T.fieldName} title={T.fieldName}
+              onChange={(e) => {
+                const v = e.currentTarget.value.trim();
+                const code = !v || v.includes(".") ? "FELDNAME_UNGUELTIG" : fields.some((f) => f.name === v) ? `FELDNAME_VERGEBEN: ${v}` : "";
+                e.currentTarget.setCustomValidity(code && errText(code));
+              }} className="rounded-xs border border-line bg-transparent p-1" />
+            {newKind === "combo" && <textarea name="options" rows={3} placeholder={T.fieldOptions} className="resize-y rounded-xs border border-line bg-transparent p-1" />}
             <div className="flex gap-2">
               <IconBtn icon={X} label={T.cancel} keys="Esc" text className="ml-auto inline-flex items-center gap-1" onClick={() => setNewf(undefined)} />
               <IconBtn icon={Check} label={T.create} text type="submit" className="inline-flex items-center gap-1 text-accent" />
@@ -1466,6 +1618,8 @@ export function PageView(p: PageProps) {
         const m = gs?.t === "para" ? gs : { dx: 0, dy: 0 };
         const pw = gs?.t === "pwidth" ? gs.w : pedit.w ?? x1 - x0;
         const fs = para.size * zoom;
+        // einzeilig: die (oft breitere) Ersatzschrift darf nicht umbrechen; nur Anzeige, gespeichert wird pedit.w
+        const oneLine = pedit.w === undefined && gs?.t !== "pwidth" && y1 - y0 < para.size * 1.8 && !para.text.includes("\n");
         const field = "rounded-xs border border-line bg-transparent";
         return (
           <form
@@ -1477,7 +1631,7 @@ export function PageView(p: PageProps) {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) submitPara(e.currentTarget);
             }}
             onKeyDown={(e) => {
-              e.stopPropagation(); // Strg+Z, Werkzeug-Kürzel gehören dem Absatz
+              if (!isGlobal(e)) e.stopPropagation(); // Strg+Z, Werkzeug-Kürzel gehören dem Absatz
               if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) (document.activeElement as HTMLElement | null)?.blur();
             }}
           >
@@ -1486,9 +1640,10 @@ export function PageView(p: PageProps) {
               ref={taRef}
               name="text"
               defaultValue={para.text}
+              onInput={(e) => void (draft.current = e.currentTarget.value)}
               className="block resize-none bg-white outline-1 outline-accent outline-dashed"
               style={{
-                width: pw * zoom + 4, minHeight: (y1 - y0) * zoom + 4, padding: 2, font: `${fs}px ${family(para.font)}`,
+                width: oneLine ? "auto" : pw * zoom + 4, minWidth: pw * zoom + 4, whiteSpace: oneLine ? "pre" : undefined, minHeight: (y1 - y0) * zoom + 4, padding: 2, font: `${fs}px ${family(para.font)}`,
                 lineHeight: `${lineHeight(fs)}px`, color: css(para.color), overflow: "hidden", fieldSizing: "content",
               } as React.CSSProperties}
             />
@@ -1507,17 +1662,17 @@ export function PageView(p: PageProps) {
       })()}
       {/* Textfeld: wächst mit dem Text oder bricht bei fester Breite um (wie MuPDF beim Speichern) */}
       {edit && (() => {
-        const { x0, y0 } = box(edit.item);
+        const [x0, y0] = corner(edit.item);
         const fs = edit.item.size * zoom;
         return (
-          <div key={edit.item.id} className="absolute" style={{ left: x0 * zoom, top: y0 * zoom }}>
-            {grips("tgrip", "twidth", edit.item.id)}
+          <div key={edit.item.id} className="absolute" style={{ left: x0 * zoom, top: y0 * zoom, transform: `rotate(${edit.item.rot ?? 0}deg)`, transformOrigin: "0 0" }}>
+            {grips("tgrip", "twidth", edit.item.id, !edit.item.rot)}
             <textarea
               ref={taRef}
               defaultValue={edit.text ?? edit.item.text}
               onBlur={(e) => commitText(e.currentTarget.value)}
               onKeyDown={(e) => {
-                e.stopPropagation(); // Strg+Z usw. gehören dem Textfeld
+                if (!isGlobal(e)) e.stopPropagation(); // Strg+Z usw. gehören dem Textfeld
                 if (e.key === "Escape") esc.current = true;
                 if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) e.currentTarget.blur();
               }}

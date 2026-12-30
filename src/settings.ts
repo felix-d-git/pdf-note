@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { STRINGS, T } from "./i18n";
 import { DEFAULT_PENS, TEXT_SIZE, type Pen, type Preset } from "./ink";
 import { samePath } from "./tabs";
 
@@ -9,6 +10,13 @@ export type Tool = (typeof TOOLS)[number];
 /** Stifttaste: Zeigerart + Bitmaske aus PointerEvent.buttons (2 = Seitentaste, 32 = Radierer-Ende). */
 const Binding = z.object({ pointerType: z.string(), buttons: z.number().int().positive() });
 export type Binding = z.infer<typeof Binding>;
+
+/** Bereich und Schrittweite der Zahlenfelder in den Einstellungen */
+export const LIMITS = {
+  preload: { min: 0, max: 200, step: 1 },
+  preloadHidden: { min: 0, max: 50, step: 1 },
+  memMb: { min: 128, max: 8192, step: 128 },
+};
 
 export const Settings = z.object({
   lasso: Binding,
@@ -22,9 +30,9 @@ export const Settings = z.object({
   /** Seitenleiste offen (ohne Split View; im Split startet sie eingeklappt) */
   side: z.boolean().default(true),
   /** Vorladen: sichtbarer Tab ± Seiten, versteckter Tab ± Seiten, Speichergrenze der Seitenbilder in MB */
-  preload: z.number().int().min(0).max(200).default(25),
-  preloadHidden: z.number().int().min(0).max(50).default(5),
-  memMb: z.number().int().min(128).max(8192).default(1024),
+  preload: z.number().int().min(LIMITS.preload.min).max(LIMITS.preload.max).default(10),
+  preloadHidden: z.number().int().min(LIMITS.preloadHidden.min).max(LIMITS.preloadHidden.max).default(2),
+  memMb: z.number().int().min(LIMITS.memMb.min).max(LIMITS.memMb.max).default(384),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -35,9 +43,9 @@ export const DEFAULT_SETTINGS: Settings = {
   auto: true,
   theme: "dark",
   side: true,
-  preload: 25,
-  preloadHidden: 5,
-  memMb: 1024,
+  preload: 10,
+  preloadHidden: 2,
+  memMb: 384,
 };
 
 const prefersLight = () => globalThis.matchMedia?.("(prefers-color-scheme: light)").matches ?? false;
@@ -218,5 +226,12 @@ export const afterShape = (s: Tools): Tools => s.locked ? s : {
 export const captureBinding = (e: { pointerType: string; buttons: number }): Binding | null =>
   e.buttons & ~1 ? { pointerType: e.pointerType, buttons: e.buttons & ~1 } : null;
 
-export const describe = (b: Binding) =>
-  `${b.pointerType === "pen" ? "Stift" : b.pointerType === "mouse" ? "Maus" : b.pointerType}, Taste ${b.buttons}`;
+/** Klartext zu gelernter Taste: Gerät + Tastenbits */
+export function describe(b: Binding, de = T === STRINGS.de) {
+  const t = de ? STRINGS.de : STRINGS.en;
+  const dev = (t.devices as Partial<Record<string, typeof t.devices.pen>>)[b.pointerType];
+  const keys: string[] = [];
+  for (let bit = 1; bit <= b.buttons; bit *= 2)
+    if (b.buttons & bit) keys.push(dev?.bits[bit] ?? `${t.button} ${bit}`);
+  return `${dev?.name ?? b.pointerType}, ${keys.join(" + ")}`;
+}

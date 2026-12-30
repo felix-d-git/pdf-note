@@ -3,11 +3,14 @@ use mupdf::pdf::{InsertPdfOptions, InsertPosition, LineEndingStyle, PdfAnnotatio
 use mupdf::pdf::page::{InsertImageOptions, PageImageSource};
 use mupdf::{Colorspace, Document, Error, Image, ImageFormat, Matrix, Point, Quad, Rect, Size, TextPageFlags};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Schlüssel im Annotations-Dictionary: markiert eigene Objekte und hält die Sitzungsdaten
 /// (Druckpunkte, Größe). Fremde Reader ignorieren unbekannte Schlüssel.
 const OWN_KEY: &str = "PDFNote";
+const FP_KEY: &str = "PDFNoteFP";
 
 /// Text jeder Seite – Prüfgröße für Speichern → Neu-Öffnen.
 pub fn page_texts(doc: &Document) -> Result<Vec<String>, Error> {
@@ -33,7 +36,7 @@ pub enum Crypt<'a> {
 /// Grenze der MuPDF-Schreiboptionen (128-Byte-Puffer inkl. Null; länger panickt dort).
 pub fn check_password(pw: &str) -> Result<(), String> {
     if pw.is_empty() || pw.len() > 127 || pw.contains('\0') {
-        return Err("Passwort: 1–127 Byte, kein Nullzeichen".into());
+        return Err("PASSWORT_UNGUELTIG".into());
     }
     Ok(())
 }
@@ -93,10 +96,30 @@ pub fn page_sizes(doc: &PdfDocument) -> Result<Vec<[f32; 2]>, Error> {
         .collect()
 }
 
+/// Obergrenze der Renderfläche (≈150 MB RGB).
+const RENDER_MAX_PIXELS: f32 = 50e6;
+/// Obergrenze für eingefügte Bilder, geprüft am Kopf vor dem Dekodieren.
+const IMAGE_MAX_PIXELS: u64 = 128 << 20;
+
+fn load_image(bytes: &[u8]) -> Result<Image, String> {
+    let img = Image::from_bytes(bytes).map_err(|e| format!("BILD_NICHT_LESBAR: {e}"))?;
+    let (w, h) = (img.width() as u64, img.height() as u64);
+    if w == 0 || h == 0 {
+        return Err("BILD_LEER".into());
+    }
+    if w.saturating_mul(h) > IMAGE_MAX_PIXELS {
+        return Err("BILD_ZU_GROSS".into());
+    }
+    Ok(img)
+}
+
 /// Seite als PNG, inkl. fremder Annotationen (eigene sind beim Öffnen herausgenommen).
 pub fn render_png(doc: &PdfDocument, index: i32, scale: f32) -> Result<Vec<u8>, Error> {
-    let scale = scale.clamp(0.05, 8.0);
     let page = doc.load_page(index)?;
+    let b = page.bounds()?;
+    // riesige Seite: Maßstab senken statt Speicher zu sprengen
+    let fit = (RENDER_MAX_PIXELS / ((b.x1 - b.x0) * (b.y1 - b.y0))).sqrt() * 0.999;
+    let scale = scale.clamp(0.05, 8.0).min(fit);
     let pix = page.to_pixmap(&Matrix::new_scale(scale, scale), &Colorspace::device_rgb(), false, true)?;
     let mut out = Vec::new();
     pix.write_to(&mut out, ImageFormat::PNG)?;
@@ -377,7 +400,7 @@ fn grid_width(w: f32) -> f32 {
 /// Aussehen von Koordinatensystem/Körper: MuPDF zeichnet Ink nur in einer Breite und einem Muster → nach `update`
 /// eigenes Erscheinungsbild (Gitter dünn, Achsen in Strichbreite; verdeckte Kanten gestrichelt), PDF-Koordinaten, BBox = Rect.
 fn lines_ap(doc: &mut PdfDocument, page: &PdfPage, annot: &PdfAnnotation, it: &Item) -> Result<(), Error> {
-    let bad = || Error::InvalidArgument("Annotation ohne Rect".into());
+    let bad = || Error::InvalidArgument("ANNOTATION_OHNE_RECT".into());
     let b = page.bounds()?;
     let inv = page.ctm()?.invert().ok_or_else(bad)?;
     let mut ap = annot.object().get_dict("AP")?.ok_or_else(bad)?;
@@ -486,12 +509,12 @@ const STAMP_NAME: &str = "PDFNoteImage";
 pub fn image_b64(bytes: &[u8]) -> Result<String, String> {
     use base64::Engine;
     if !(bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"\xFF\xD8\xFF")) {
-        return Err("nur PNG oder JPEG".into());
+        return Err("BILD_FORMAT".into());
     }
     if bytes.len() / 3 * 4 > IMAGE_MAX {
-        return Err("Bild zu groß".into());
+        return Err("BILD_ZU_GROSS".into());
     }
-    Image::from_bytes(bytes).map_err(|e| format!("Bild nicht lesbar: {e}"))?;
+    load_image(bytes)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
@@ -502,13 +525,13 @@ pub fn crop_b64(b64: &str, f: [f32; 4]) -> Result<String, String> {
     let e = base64::engine::general_purpose::STANDARD;
     let [l, t, r, b] = f.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { -1.0 });
     if l < 0.0 || t < 0.0 || r <= l || b <= t {
-        return Err("Zuschnitt ungültig".into());
+        return Err("ZUSCHNITT_UNGUELTIG".into());
     }
-    let src = Image::from_bytes(&e.decode(b64).map_err(|e| e.to_string())?).and_then(|i| i.to_pixmap()).map_err(|e| e.to_string())?;
+    let src = load_image(&e.decode(b64).map_err(|e| e.to_string())?)?.to_pixmap().map_err(|e| e.to_string())?;
     let (w, h) = (src.width() as f32, src.height() as f32);
     let (x0, y0) = (((l * w).round() as usize).min(w as usize - 1), ((t * h).round() as usize).min(h as usize - 1));
     let (x1, y1) = (((r * w).round() as usize).clamp(x0 + 1, w as usize), ((b * h).round() as usize).clamp(y0 + 1, h as usize));
-    let cs = src.color_space().ok_or("Bild ohne Farbraum")?;
+    let cs = src.color_space().ok_or("BILD_OHNE_FARBRAUM")?;
     let mut out = mupdf::Pixmap::new_with_w_h(&cs, (x1 - x0) as i32, (y1 - y0) as i32, src.alpha()).map_err(|e| e.to_string())?;
     let (n, ss, ds) = (src.n() as usize, src.stride() as usize, out.stride() as usize);
     let row = (x1 - x0) * n;
@@ -516,7 +539,7 @@ pub fn crop_b64(b64: &str, f: [f32; 4]) -> Result<String, String> {
         out.samples_mut()[(y - y0) * ds..][..row].copy_from_slice(&src.samples()[y * ss + x0 * n..][..row]);
     }
     let mut png = Vec::new();
-    out.write_to(&mut png, ImageFormat::PNG).map_err(|e| format!("Bild nicht zuschneidbar: {e}"))?;
+    out.write_to(&mut png, ImageFormat::PNG).map_err(|e| format!("BILD_NICHT_ZUSCHNEIDBAR: {e}"))?;
     Ok(e.encode(png))
 }
 
@@ -551,10 +574,11 @@ fn add_stamp(doc: &mut PdfDocument, page: &mut PdfPage, rect: Rect, it: &Item) -
     Ok(a)
 }
 
-/// Gedrehtes Bild: MuPDF erzeugt das Stamp-Aussehen bei `update` neu (BBox 0 0 1 1) → danach ersetzen.
+/// Gedrehtes Bild (`deg` im Uhrzeigersinn gegen die PDF-Achsen): MuPDF erzeugt das Stamp-Aussehen bei `update` neu
+/// (BBox 0 0 1 1) → danach ersetzen.
 /// BBox = ungedrehte Größe, /Matrix dreht; PDF bildet die gedrehte BBox auf Rect ab (gleich groß → nur verschoben).
-fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item) -> Result<(), Error> {
-    let bad = || Error::InvalidArgument("Stamp ohne Aussehen".into());
+fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item, deg: f32) -> Result<(), Error> {
+    let bad = || Error::InvalidArgument("STAMP_OHNE_AUSSEHEN".into());
     let mut ap = annot.object().get_dict("AP")?.ok_or_else(bad)?;
     let res = ap.get_dict("N")?.ok_or_else(bad)?.get_dict("Resources")?.ok_or_else(bad)?;
     let (w, h) = ((it.points[0][0] - it.points[1][0]).abs().max(0.01), (it.points[0][1] - it.points[1][1]).abs().max(0.01));
@@ -565,7 +589,7 @@ fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item) -> Resu
         }
         Ok(a)
     };
-    let (s, c) = (-it.rot.to_radians()).sin_cos(); // PDF: y nach oben → Uhrzeigersinn = negativer Winkel
+    let (s, c) = (-deg.to_radians()).sin_cos(); // PDF: y nach oben → Uhrzeigersinn = negativer Winkel
     let (bbox, m) = (arr(&[0.0, 0.0, w, h])?, arr(&[c, s, -s, c, 0.0, 0.0])?);
     let mut form = doc.new_dict()?;
     form.dict_put("Type", PdfObject::new_name("XObject")?)?;
@@ -577,10 +601,10 @@ fn rotate_stamp(doc: &mut PdfDocument, annot: &PdfAnnotation, it: &Item) -> Resu
     ap.dict_put("N", n)
 }
 
-/// Stamp-Bild zurück als PNG. Nur was `add_stamp` schreibt (8 bit, Grau/RGB, optional SMask);
-/// sonst Fehler → Annotation bleibt als fremde stehen.
+/// Stamp-Bild zurück als PNG (optional mit SMask). Geräte-Grau/RGB 8 bit direkt, alles andere (ICC-Profil, CMYK …)
+/// rechnet MuPDF nach RGB um. Sonst Fehler → Annotation bleibt als fremde stehen.
 fn stamp_png(annot: &PdfAnnotation) -> Result<Vec<u8>, Error> {
-    let bad = || Error::InvalidArgument("Stamp-Bild nicht lesbar".into());
+    let bad = || Error::InvalidArgument("STAMP_BILD_UNLESBAR".into());
     let mut o = annot.object();
     for k in ["AP", "N", "Resources", "XObject", "I"] {
         o = o.get_dict(k)?.ok_or_else(bad)?;
@@ -591,10 +615,8 @@ fn stamp_png(annot: &PdfAnnotation) -> Result<Vec<u8>, Error> {
     };
     let (w, h) = (int("Width")?, int("Height")?);
     let px = w.checked_mul(h).filter(|&p| p > 0 && p <= 1 << 28).ok_or_else(bad)?;
-    if int("BitsPerComponent")? != 8 {
-        return Err(bad());
-    }
-    let samples = o.read_stream()?;
+    let device = o.get_dict("ColorSpace")?.is_some_and(|c| c.as_name().is_ok_and(|n| n == b"DeviceRGB" || n == b"DeviceGray"));
+    let samples = if device && int("BitsPerComponent")? == 8 { o.read_stream()? } else { render_rgb(&o, w, h)? };
     let n = samples.len() / px;
     if !(n == 1 || n == 3) || samples.len() != n * px {
         return Err(bad());
@@ -626,6 +648,25 @@ fn stamp_png(annot: &PdfAnnotation) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
+/// Bild-XObject auf eine Hilfsseite in Originalgröße zeichnen: RGB-Werte ohne Transparenz, Zeile für Zeile.
+fn render_rgb(img: &PdfObject, w: usize, h: usize) -> Result<Vec<u8>, Error> {
+    let mut tmp = PdfDocument::new();
+    let page = tmp.new_page(Size::new(w as f32, h as f32))?;
+    let mut img = tmp.graft_object(img)?;
+    img.dict_delete("SMask")?; // die Transparenz setzt der Aufrufer unverändert dazu
+    let mut xo = tmp.new_dict()?;
+    xo.dict_put("I", img)?;
+    let mut res = tmp.new_dict()?;
+    res.dict_put("XObject", xo)?;
+    let draw = format!("{w} 0 0 {h} 0 0 cm /I Do");
+    let stream = tmp.add_stream(&mupdf::Buffer::from_bytes(draw.as_bytes())?, None, false)?;
+    page.object().dict_put("Resources", res)?;
+    page.object().dict_put("Contents", stream)?;
+    let pix = tmp.load_pdf_page(0)?.to_pixmap(&Matrix::IDENTITY, &Colorspace::device_rgb(), false, false)?;
+    let stride = pix.stride() as usize;
+    Ok(pix.samples().chunks(stride).flat_map(|row| &row[..w * 3]).copied().collect())
+}
+
 fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Option<PdfObject>; 2]) -> Result<(), Error> {
     let b = page.bounds()?;
     let pt = |p: &[f32; 3]| Point::new(b.x0 + p[0], b.y0 + p[1]);
@@ -634,6 +675,16 @@ fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Opti
         Rect::new(a.x.min(c.x), a.y.min(c.y), a.x.max(c.x), a.y.max(c.y))
     };
     let width = it.width.clamp(0.1, 200.0);
+    // gedreht (Bild, Text): umschließendes Rechteck der gedrehten Ecken um die Mitte
+    let turned = || {
+        let r = rect();
+        let (cx, cy, hw, hh) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0, (r.x1 - r.x0) / 2.0, (r.y1 - r.y0) / 2.0);
+        let (s, c) = it.rot.to_radians().sin_cos();
+        let (ex, ey) = (hw * c.abs() + hh * s.abs(), hw * s.abs() + hh * c.abs());
+        Rect::new(cx - ex, cy - ey, cx + ex, cy + ey)
+    };
+    // Anzeigedrehung der Seite: das Aussehen liegt in PDF-Achsen und wird mit der Seite mitgedreht
+    let page_deg = page.rotation()? as f32;
     let mut annot = match it.kind {
         Kind::Ink | Kind::Marker => page.add_ink_annotation([it.points.iter().map(pt)])?,
         Kind::Line | Kind::Arrow => {
@@ -650,18 +701,14 @@ fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Opti
         }
         Kind::Ellipse => page.add_circle_annotation(rect())?,
         Kind::Text => {
-            let mut a = page.add_free_text_annotation(rect(), &it.text)?;
+            let mut a = page.add_free_text_annotation(turned(), &it.text)?;
+            // FreeText /Rotate zählt gegen den Uhrzeigersinn; MuPDF setzt sonst die Seitendrehung (Text waagrecht)
+            let rot = ((page_deg - it.rot) / 90.0).round() as i32 * 90;
+            a.object().dict_put("Rotate", PdfObject::new_int(rot.rem_euclid(360))?)?;
             a.set_default_appearance("Helv", it.size.clamp(2.0, 200.0), Some(rgb(it.color)))?;
             a
         }
-        Kind::Image => {
-            // gedreht: umschließendes Rechteck der gedrehten Ecken um die Mitte
-            let r = rect();
-            let (cx, cy, hw, hh) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0, (r.x1 - r.x0) / 2.0, (r.y1 - r.y0) / 2.0);
-            let (s, c) = it.rot.to_radians().sin_cos();
-            let (ex, ey) = (hw * c.abs() + hh * s.abs(), hw * s.abs() + hh * c.abs());
-            add_stamp(doc, page, Rect::new(cx - ex, cy - ey, cx + ex, cy + ey), it)?
-        }
+        Kind::Image => add_stamp(doc, page, turned(), it)?,
         Kind::Highlight => {
             let mut a = page.create_annotation(mupdf::pdf::PdfAnnotationType::Highlight)?;
             let quads: Vec<Quad> = it.points.chunks_exact(2).map(|r| {
@@ -700,13 +747,54 @@ fn add_item(doc: &mut PdfDocument, page: &mut PdfPage, it: &Item, groups: &[Opti
     if it.kind == Kind::Marker {
         set_multiply(&annot)?;
     }
-    if it.kind == Kind::Image && it.rot != 0.0 {
-        rotate_stamp(doc, &annot, it)?;
+    let deg = (it.rot - page_deg).rem_euclid(360.0);
+    if it.kind == Kind::Image && deg != 0.0 {
+        rotate_stamp(doc, &annot, it, deg)?;
     }
     if matches!(it.kind, Kind::Axes | Kind::Solid) {
         lines_ap(doc, page, &annot, it)?;
     }
+    let mut obj = annot.object();
+    let fp = fingerprint(&obj)?.to_string();
+    obj.dict_put(FP_KEY, PdfObject::new_string(&fp)?)?;
     Ok(())
+}
+
+/// Was andere Programme beim Bearbeiten ändern (Lage, Inhalt, Farbe) – beim Speichern mit abgelegt.
+fn fingerprint(o: &PdfObject) -> Result<Value, Error> {
+    fn value(o: &PdfObject) -> Result<Value, Error> {
+        Ok(if o.is_array()? {
+            let items = (0..o.len()? as i32).map(|i| o.get_array(i)?.map_or(Ok(Value::Null), |x| value(&x)));
+            Value::Array(items.collect::<Result<_, _>>()?)
+        } else if o.is_number()? {
+            f64::from(o.as_float()?).into()
+        } else if o.is_name()? {
+            String::from_utf8_lossy(&o.as_name()?).into_owned().into()
+        } else if o.is_string()? {
+            o.as_string()?.into()
+        } else {
+            Value::Null
+        })
+    }
+    let keys = ["Subtype", "Rect", "Contents", "C", "IC", "CA", "InkList", "L", "Vertices", "QuadPoints", "DA"];
+    let values = keys.iter().map(|k| o.get_dict(*k)?.map_or(Ok(Value::Null), |v| value(&v)));
+    Ok(Value::Array(values.collect::<Result<_, _>>()?))
+}
+
+/// Gleich bis auf Rundung beim Neuschreiben.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y)),
+        (Value::Number(x), Value::Number(y)) => (x.as_f64().unwrap_or(f64::NAN) - y.as_f64().unwrap_or(f64::NAN)).abs() < 0.05,
+        _ => a == b,
+    }
+}
+
+/// Fremdprogramm hat die eigene Annotation verändert? Dateien ohne Fingerabdruck: nein.
+fn changed_elsewhere(o: &PdfObject) -> Result<bool, Error> {
+    let Some(old) = o.get_dict(FP_KEY)? else { return Ok(false) };
+    let old = serde_json::from_str::<Value>(&old.as_string()?).ok();
+    Ok(!old.is_some_and(|old| fingerprint(o).is_ok_and(|now| same(&old, &now))))
 }
 
 /// Namen der PDF-Ebenen (Optional Content Groups) für Ebene 2 und 3; Ebene 1 (PDF-Inhalt) hat keine.
@@ -810,7 +898,7 @@ pub fn layer_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
 pub fn add_items(doc: &mut PdfDocument, items: &[Item], layers: bool) -> Result<(), String> {
     let count = doc.page_count().map_err(|e| e.to_string())?;
     if let Some(bad) = items.iter().find(|it| !it.valid(count)) {
-        return Err(format!("ungültiges Objekt auf Seite {}", bad.page + 1));
+        return Err(format!("UNGUELTIGES_OBJEKT: {}", bad.page + 1));
     }
     let need = if layers { [2, 3].map(|l| items.iter().any(|it| it.layer() == l)) } else { [false; 2] };
     let groups = add_layers(doc, need).map_err(|e| e.to_string())?;
@@ -840,6 +928,10 @@ pub fn take_own(doc: &PdfDocument, pages: std::ops::Range<i32>) -> Result<Vec<It
         let mut page = doc.load_pdf_page(page_no)?;
         let mut own = Vec::new();
         for a in page.annotations() {
+            // anderswo verändert → als fremde stehen lassen, sonst überschriebe der alte Stand die Änderung
+            if changed_elsewhere(&a.object())? {
+                continue;
+            }
             let data = a.object().get_dict(OWN_KEY)?.map(|d| d.as_string()).transpose()?;
             if let Some(mut it) = data.and_then(|d| serde_json::from_str::<Item>(&d).ok()) {
                 it.page = page_no;
@@ -869,9 +961,28 @@ pub fn save(doc: &PdfDocument, items: &[Item], path: &Path, flat: bool, crypt: C
     let mut copy = PdfDocument::from_bytes(&to_bytes(doc)?).map_err(|e| e.to_string())?;
     add_items(&mut copy, items, !flat)?;
     if flat {
-        copy.bake(true, false).map_err(|e| e.to_string())?;
+        copy.bake(true, true).map_err(|e| e.to_string())?;
+        // MuPDF verschluckt Fehler beim Einbrennen → nachsehen, sonst ginge eine halbfertige Kopie raus
+        if !baked(&copy).map_err(|e| e.to_string())? {
+            return Err("EINBRENNEN_FEHLGESCHLAGEN".into());
+        }
     }
     save_atomic(&copy, path, crypt)
+}
+
+/// Nur noch Links auf den Seiten (keine Anmerkungen, keine Formularfelder)?
+fn baked(doc: &PdfDocument) -> Result<bool, Error> {
+    for i in 0..doc.page_count()? {
+        let Some(a) = doc.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in 0..a.len()? as i32 {
+            if let Some(x) = a.get_array(j)? {
+                if x.get_dict("Subtype")?.is_none_or(|s| !matches!(s.as_name(), Ok(n) if n == b"Link")) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn tmp_path(path: &Path) -> std::path::PathBuf {
@@ -984,7 +1095,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         PageOp::Blank { at, width, height, template } => {
             let ok = at_ok(*at) && [width, height].iter().all(|v| v.is_finite() && (10.0..=14_400.0).contains(*v));
             if !ok {
-                return Err("ungültige Seite".into());
+                return Err("UNGUELTIGE_SEITE".into());
             }
             doc.new_page_at(*at, Size::new(*width, *height)).map_err(err)?;
             if let Some(t) = template {
@@ -994,18 +1105,19 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         }
         PageOp::InsertFile { at, path } => {
             if !at_ok(*at) {
-                return Err("ungültige Position".into());
+                return Err("UNGUELTIGE_POSITION".into());
             }
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             let is_pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
             if is_pdf {
+                // gesperrte PDF ergäbe leere Seiten → vor jeder Änderung abbrechen
+                if PdfDocument::from_bytes(&bytes).and_then(|d| d.needs_password()).map_err(err)? {
+                    return Err(NEED_PASSWORD.into());
+                }
                 insert_pdf_bytes(doc, &bytes, *at).map_err(err)
             } else {
-                let img = Image::from_bytes(&bytes).map_err(err)?;
+                let img = load_image(&bytes)?;
                 let (w, h) = (img.width() as f32, img.height() as f32);
-                if w < 1.0 || h < 1.0 {
-                    return Err("leeres Bild".into());
-                }
                 let s = IMAGE_LONG_SIDE / w.max(h);
                 let (pw, ph) = (w * s, h * s);
                 let mut page = doc.new_page_at(*at, Size::new(pw, ph)).map_err(err)?;
@@ -1016,7 +1128,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         }
         PageOp::Rotate { index } => {
             if !idx_ok(*index) {
-                return Err("ungültige Seite".into());
+                return Err("UNGUELTIGE_SEITE".into());
             }
             let mut page = doc.load_pdf_page(*index).map_err(err)?;
             let r = page.rotation().map_err(err)?;
@@ -1025,9 +1137,9 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         }
         PageOp::Delete { index } => {
             if !idx_ok(*index) || count == 1 {
-                return Err("letzte Seite kann nicht gelöscht werden".into());
+                return Err("LETZTE_SEITE".into());
             }
-            doc.delete_page(*index).map_err(err)?;
+            delete_pages(doc, &[*index]).map_err(err)?;
             Ok(OpResult::default())
         }
         PageOp::RotatePages { indices } => {
@@ -1042,23 +1154,21 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         PageOp::DeletePages { indices } => {
             let ix = page_set(indices, count)?;
             if ix.len() as i32 == count {
-                return Err("letzte Seite kann nicht gelöscht werden".into());
+                return Err("LETZTE_SEITE".into());
             }
-            for i in ix.into_iter().rev() {
-                doc.delete_page(i).map_err(err)?;
-            }
+            delete_pages(doc, &ix).map_err(err)?;
             Ok(OpResult::default())
         }
         PageOp::Paste { at } => {
-            let bytes = PAGE_CLIP.lock().map_err(|e| e.to_string())?.clone().ok_or("Zwischenablage leer")?;
+            let bytes = PAGE_CLIP.lock().map_err(|e| e.to_string())?.clone().ok_or("ZWISCHENABLAGE_LEER")?;
             if !at_ok(*at) {
-                return Err("ungültige Position".into());
+                return Err("UNGUELTIGE_POSITION".into());
             }
             insert_pdf_bytes(doc, &bytes, *at).map_err(err)
         }
         PageOp::Move { from, to } => {
             if !idx_ok(*from) || !idx_ok(*to) {
-                return Err("ungültige Seite".into());
+                return Err("UNGUELTIGE_SEITE".into());
             }
             doc.move_page(*from as usize, *to as usize).map_err(err)?;
             Ok(OpResult::default())
@@ -1089,7 +1199,7 @@ pub fn page_op(doc: &mut PdfDocument, op: &PageOp) -> Result<OpResult, String> {
         PageOp::NewField { page, field } if idx_ok(*page) => crate::form::create(doc, *page, field).map(|_| OpResult::default()),
         PageOp::DeleteField { page, xref } if idx_ok(*page) => crate::form::delete(doc, *page, *xref).map(|_| OpResult::default()),
         PageOp::PlaceField { page, xref, rect } if idx_ok(*page) => crate::form::place(doc, *page, *xref, *rect).map(|_| OpResult::default()),
-        PageOp::Field { .. } | PageOp::NewField { .. } | PageOp::DeleteField { .. } | PageOp::PlaceField { .. } | PageOp::Unlink { .. } | PageOp::Space { .. } | PageOp::Redact { .. } => Err("ungültige Seite".into()),
+        PageOp::Field { .. } | PageOp::NewField { .. } | PageOp::DeleteField { .. } | PageOp::PlaceField { .. } | PageOp::Unlink { .. } | PageOp::Space { .. } | PageOp::Redact { .. } => Err("UNGUELTIGE_SEITE".into()),
     }
 }
 
@@ -1099,9 +1209,138 @@ fn page_set(indices: &[i32], count: i32) -> Result<Vec<i32>, String> {
     v.sort_unstable();
     v.dedup();
     if v.is_empty() || v.iter().any(|i| !(0..count).contains(i)) {
-        return Err("ungültige Seite".into());
+        return Err("UNGUELTIGE_SEITE".into());
     }
     Ok(v)
+}
+
+/// Löscht die Seiten `pages` (sortiert) so, dass nichts von ihnen in der Datei bleibt: MuPDF nimmt eine Seite nur
+/// aus dem Seitenbaum, jeder Verweis (Link, Lesezeichen, benanntes Ziel, Formular, Strukturbaum) hielte sie am Leben.
+/// Links dorthin fallen weg, Lesezeichen verlieren nur ihr Ziel, die Seitenobjekte selbst werden gelöscht.
+fn delete_pages(doc: &mut PdfDocument, pages: &[i32]) -> Result<(), Error> {
+    let mut gone = HashMap::new();
+    let mut widgets = Vec::new();
+    for &i in pages {
+        let page = doc.find_page(i)?;
+        gone.insert(page.as_indirect()?, i);
+        if let Some(annots) = page.get_dict("Annots")? {
+            for j in 0..annots.len()? as i32 {
+                let Some(a) = annots.get_array(j)? else { continue };
+                if a.is_indirect()? && is_name(a.get_dict("Subtype")?, b"Widget") {
+                    widgets.push((i, a.as_indirect()?));
+                }
+            }
+        }
+    }
+    // Verweise auflösen, solange die Seiten noch im Baum hängen (benannte Ziele)
+    let hits = |doc: &PdfDocument, o: &PdfObject| -> Result<bool, Error> {
+        let dest = match o.get_dict("Dest")? {
+            Some(d) => Some(d),
+            None => match o.get_dict("A")? {
+                Some(a) if is_name(a.get_dict("S")?, b"GoTo") => a.get_dict("D")?,
+                _ => None,
+            },
+        };
+        Ok(match dest {
+            Some(d) => target(doc, d, &gone)?.is_some(),
+            None => false,
+        })
+    };
+    for i in (0..doc.page_count()?).filter(|i| !pages.contains(i)) {
+        let Some(mut annots) = doc.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in (0..annots.len()? as i32).rev() {
+            let Some(a) = annots.get_array(j)? else { continue };
+            if is_name(a.get_dict("Subtype")?, b"Link") && hits(doc, &a)? {
+                annots.array_delete(j)?;
+            }
+        }
+    }
+    for (_, mut node) in crate::notebook::nodes(doc)? {
+        if hits(doc, &node)? {
+            node.dict_delete("Dest")?;
+            node.dict_delete("A")?;
+        }
+    }
+    let mut catalog = doc.catalog()?;
+    if let Some(open) = catalog.get_dict("OpenAction")? {
+        let dest = if open.is_array()? { Some(open) } else { open.get_dict("D")? };
+        if let Some(d) = dest {
+            if target(doc, d, &gone)?.is_some() {
+                catalog.dict_delete("OpenAction")?;
+            }
+        }
+    }
+    strip_struct(doc, &gone)?;
+    // Felder austragen, sonst hielte das Formular Widget samt Wert fest
+    for (page, xref) in widgets {
+        // defekte Felder (ohne Feldtyp) kennt MuPDF nicht; ihr Objekt wird unten gelöscht
+        let _ = crate::form::delete(doc, page, xref);
+    }
+    let mut dead = HashSet::new();
+    for &i in pages.iter().rev() {
+        let page = doc.find_page(i)?;
+        dead.insert(page.as_indirect()?);
+        if let Some(annots) = page.get_dict("Annots")? {
+            for j in 0..annots.len()? as i32 {
+                if let Some(a) = annots.get_array(j)? {
+                    if a.is_indirect()? {
+                        dead.insert(a.as_indirect()?);
+                    }
+                }
+            }
+        }
+        doc.delete_page(i)?;
+    }
+    // was eine verbliebene Seite ebenfalls benutzt, bleibt
+    for i in 0..doc.page_count()? {
+        let page = doc.find_page(i)?;
+        dead.remove(&page.as_indirect()?);
+        if let Some(annots) = page.get_dict("Annots")? {
+            for j in 0..annots.len()? as i32 {
+                if let Some(a) = annots.get_array(j)? {
+                    if a.is_indirect()? {
+                        dead.remove(&a.as_indirect()?);
+                    }
+                }
+            }
+        }
+    }
+    for n in dead {
+        doc.delete_object(n)?;
+    }
+    Ok(())
+}
+
+/// Strukturbaum: Ersatz- und Alternativtexte von Elementen gelöschter Seiten entfernen.
+fn strip_struct(doc: &PdfDocument, gone: &HashMap<i32, i32>) -> Result<(), Error> {
+    let Some(root) = doc.catalog()?.get_dict("StructTreeRoot")? else { return Ok(()) };
+    let mut stack = vec![(root, false)];
+    let mut seen = HashSet::new();
+    while let Some((mut o, inherited)) = stack.pop() {
+        if o.is_indirect()? && !seen.insert(o.as_indirect()?) {
+            continue;
+        }
+        if o.is_array()? {
+            for j in 0..o.len()? as i32 {
+                stack.extend(o.get_array(j)?.map(|k| (k, inherited)));
+            }
+            continue;
+        }
+        if !o.is_dict()? {
+            continue;
+        }
+        let dead = match o.get_dict("Pg")? {
+            Some(p) if p.is_indirect()? => gone.contains_key(&p.as_indirect()?),
+            _ => inherited,
+        };
+        if dead {
+            for k in ["ActualText", "Alt", "E", "T"] {
+                o.dict_delete(k)?;
+            }
+        }
+        stack.extend(o.get_dict("K")?.map(|k| (k, dead)));
+    }
+    Ok(())
 }
 
 /// Seiten-Zwischenablage (app-intern, über Dokumente/Tabs hinweg): eine PDF aus den kopierten Seiten samt eigenen Objekten.
@@ -1114,22 +1353,135 @@ pub fn copy_pages(doc: &PdfDocument, pages: &[i32], items: &[Item]) -> Result<()
     let mut copy = PdfDocument::from_bytes(&to_bytes(doc)?).map_err(|e| e.to_string())?;
     let own: Vec<Item> = items.iter().filter(|it| keep.contains(&it.page)).cloned().collect();
     add_items(&mut copy, &own, true)?;
-    for i in (0..count).rev().filter(|i| !keep.contains(i)) {
-        copy.delete_page(i).map_err(|e| e.to_string())?;
-    }
+    let rest: Vec<i32> = (0..count).filter(|i| !keep.contains(i)).collect();
+    delete_pages(&mut copy, &rest).map_err(|e| e.to_string())?;
     *PAGE_CLIP.lock().map_err(|e| e.to_string())? = Some(write(&copy, Crypt::None)?);
     Ok(())
 }
 
 /// Fügt die Seiten der PDF `bytes` vor `at` ein (mit Annotationen; eigene Objekte kommen als `items` zurück).
+/// Formularfelder werden ins Formular eingetragen, interne Links auf die eingefügten Seiten umgebogen.
 fn insert_pdf_bytes(doc: &mut PdfDocument, bytes: &[u8], at: i32) -> Result<OpResult, Error> {
-    let src = PdfDocument::from_bytes(bytes)?;
+    let src = PdfDocument::from_bytes(bytes)?; // Wegwerf-Kopie, wird für das Grafting zurechtgeschnitten
+    prune_fields(&src)?;
+    relink(&src)?;
     let annots = page_annots(&src)?;
+    let taken = field_names(doc)?; // vor dem Einfügen: nur die Namen des Ziels
     let opts = InsertPdfOptions { target: InsertPosition::Before(at as usize), ..Default::default() };
     let n = doc.insert_pdf(&src, opts)?.page_count as i32;
-    copy_annots(doc, at, &annots)?;
+    copy_annots(doc, &src, at, &annots, taken)?;
     let items = take_own(doc, at..at + n)?;
     Ok(OpResult { inserted: n, items, warning: None })
+}
+
+fn is_name(o: Option<PdfObject>, name: &[u8]) -> bool {
+    o.is_some_and(|o| o.as_name().is_ok_and(|n| n == name))
+}
+
+/// Feldgruppen auf die vorhandenen Widgets stutzen: Knöpfe auf nicht mitkopierten Seiten zögen sonst
+/// ihre Seite als Waisenobjekt mit.
+fn prune_fields(src: &PdfDocument) -> Result<(), Error> {
+    let (mut live, mut groups) = (HashSet::new(), Vec::new());
+    for i in 0..src.page_count()? {
+        let Some(annots) = src.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in 0..annots.len()? as i32 {
+            let Some(mut node) = annots.get_array(j)? else { continue };
+            if !is_name(node.get_dict("Subtype")?, b"Widget") || !node.is_indirect()? {
+                continue;
+            }
+            live.insert(node.as_indirect()?);
+            while let Some(p) = node.get_dict("Parent")? {
+                if !p.is_indirect()? || !live.insert(p.as_indirect()?) {
+                    break;
+                }
+                groups.push(p.clone());
+                node = p;
+            }
+        }
+    }
+    for g in groups {
+        let Some(mut kids) = g.get_dict("Kids")? else { continue };
+        for j in (0..kids.len()? as i32).rev() {
+            if let Some(k) = kids.get_array(j)? {
+                if k.is_indirect()? && !live.contains(&k.as_indirect()?) {
+                    kids.array_delete(j)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Interne Linkziele (auch benannte) durch den Seitenindex ersetzen – Seitenobjekte überleben das
+/// Kopieren nicht. Ziel nicht dabei → Link bzw. Sprung-Aktion entfernen.
+fn relink(src: &PdfDocument) -> Result<(), Error> {
+    let mut page_of = HashMap::new();
+    for i in 0..src.page_count()? {
+        page_of.insert(src.find_page(i)?.as_indirect()?, i);
+    }
+    for i in 0..src.page_count()? {
+        let Some(mut annots) = src.find_page(i)?.get_dict("Annots")? else { continue };
+        for j in (0..annots.len()? as i32).rev() {
+            let Some(mut a) = annots.get_array(j)? else { continue };
+            let link = is_name(a.get_dict("Subtype")?, b"Link");
+            let goto = match a.get_dict("A")? {
+                Some(act) if is_name(act.get_dict("S")?, b"GoTo") => act.get_dict("D")?,
+                _ => None,
+            };
+            let direct = if link { a.get_dict("Dest")? } else { None };
+            let Some(dest) = direct.or(goto) else { continue };
+            match target(src, dest, &page_of)? {
+                Some(d) if link => {
+                    a.dict_delete("A")?;
+                    a.dict_put("Dest", d)?;
+                }
+                Some(d) => {
+                    let mut act = src.new_dict()?;
+                    act.dict_put("S", PdfObject::new_name("GoTo")?)?;
+                    act.dict_put("D", d)?;
+                    a.dict_put("A", act)?;
+                }
+                None if link => annots.array_delete(j)?,
+                None => a.dict_delete("A")?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ziel als neues Array mit Seitenindex an erster Stelle; `None` = nicht auf einer der Seiten.
+fn target(src: &PdfDocument, mut d: PdfObject, page_of: &HashMap<i32, i32>) -> Result<Option<PdfObject>, Error> {
+    if d.is_name()? || d.is_string()? {
+        let key = if d.is_name()? { String::from_utf8_lossy(&d.as_name()?).into_owned() } else { d.as_string()? };
+        let found = match src.catalog()?.get_dict("Dests")? {
+            Some(dests) => dests.get_dict(key.as_str())?,
+            None => None,
+        };
+        let found = match found {
+            Some(f) => Some(f),
+            None => src.load_name_tree(PdfObject::new_name("Dests")?)?.get_dict(key.as_str())?,
+        };
+        let Some(f) = found else { return Ok(None) };
+        d = f;
+    }
+    if d.is_dict()? {
+        let Some(inner) = d.get_dict("D")? else { return Ok(None) };
+        d = inner;
+    }
+    if !d.is_array()? {
+        return Ok(None);
+    }
+    let Some(first) = d.get_array(0)? else { return Ok(None) };
+    let Some(&page) = first.is_indirect()?.then(|| first.as_indirect()).transpose()?.and_then(|n| page_of.get(&n)) else { return Ok(None) };
+    let mut out = src.new_array()?;
+    out.array_push(PdfObject::new_int(page)?)?;
+    for k in 1..d.len()? as i32 {
+        out.array_push(match d.get_array(k)? {
+            Some(x) => x,
+            None => PdfObject::new_null(),
+        })?;
+    }
+    Ok(Some(out))
 }
 
 /// `Annots` je Seite, ohne `/P`: sonst zieht das Grafting die Quellseite als Waisenobjekt mit.
@@ -1149,18 +1501,111 @@ fn page_annots(src: &PdfDocument) -> Result<Vec<Option<PdfObject>>, Error> {
         .collect()
 }
 
-/// MuPDFs graft_page übernimmt keine Annotationen (nur Inhalt/Ressourcen/Boxen) → nachträglich kopieren.
-fn copy_annots(doc: &PdfDocument, at: i32, annots: &[Option<PdfObject>]) -> Result<(), Error> {
-    for (i, a) in annots.iter().enumerate() {
-        let Some(a) = a else { continue };
-        let mut page = doc.load_pdf_page(at + i as i32)?.object();
-        let copy = doc.graft_object(a)?;
-        for j in 0..copy.len()? as i32 {
-            if let Some(mut x) = copy.get_array(j)? {
-                x.dict_put("P", page.clone())?;
+/// Namen der obersten Formularfelder im Dokument.
+fn field_names(doc: &PdfDocument) -> Result<HashSet<String>, Error> {
+    let mut out: HashSet<String> = crate::form::all_names(doc)?.iter().filter_map(|n| n.split('.').next().map(str::to_string)).collect();
+    if let Some(fields) = doc.catalog()?.get_dict("AcroForm")?.map(|a| a.get_dict("Fields")).transpose()?.flatten() {
+        for i in 0..fields.len()? as i32 {
+            if let Some(t) = fields.get_array(i)?.map(|f| f.get_dict("T")).transpose()?.flatten() {
+                out.insert(t.as_string()?);
             }
         }
+    }
+    Ok(out)
+}
+
+/// MuPDFs graft_page übernimmt keine Annotationen (nur Inhalt/Ressourcen/Boxen) → nachträglich kopieren.
+/// Eine gemeinsame Graft-Map: Feldgruppen über mehrere Seiten bleiben eine Gruppe.
+fn copy_annots(doc: &mut PdfDocument, src: &PdfDocument, at: i32, annots: &[Option<PdfObject>], mut taken: HashSet<String>) -> Result<(), Error> {
+    let mut map = doc.new_graft_map()?;
+    let (mut roots, mut seen) = (Vec::new(), HashSet::new());
+    for (i, a) in annots.iter().enumerate() {
+        let Some(a) = a else { continue };
+        let mut page = doc.find_page(at + i as i32)?;
+        let mut copy = doc.new_array()?;
+        for j in 0..a.len()? as i32 {
+            let Some(x) = a.get_array(j)? else { continue };
+            let mut x = map.graft_object(&x)?;
+            if !x.is_indirect()? {
+                x = doc.add_object(&x)?;
+            }
+            x.dict_put("P", page.clone())?;
+            // Seitenindex aus `relink` → Seitenobjekt
+            let dest = match x.get_dict("Dest")? {
+                Some(d) => Some(d),
+                None => x.get_dict("A")?.map(|a| a.get_dict("D")).transpose()?.flatten(),
+            };
+            if let Some(mut d) = dest {
+                if d.is_array()? {
+                    if let Some(first) = d.get_array(0)? {
+                        if first.is_int()? {
+                            d.array_put(0, doc.find_page(at + first.as_int()?)?)?;
+                        }
+                    }
+                }
+            }
+            if is_name(x.get_dict("Subtype")?, b"Widget") {
+                let mut root = x.clone();
+                for _ in 0..32 {
+                    let Some(p) = root.get_dict("Parent")? else { break };
+                    root = p;
+                }
+                if root.is_indirect()? && seen.insert(root.as_indirect()?) {
+                    roots.push(root);
+                }
+            }
+            copy.array_push(x)?;
+        }
         page.dict_put("Annots", copy)?;
+    }
+    if roots.is_empty() {
+        return Ok(());
+    }
+
+    let (mut form, mut fields) = crate::form::acroform(doc)?;
+    let from = src.catalog()?.get_dict("AcroForm")?;
+    let da = from.as_ref().map(|f| f.get_dict("DA")).transpose()?.flatten().map(|d| d.as_string()).transpose()?;
+    // Schriften, die das Ziel noch nicht kennt
+    if let Some(dr) = from.as_ref().map(|f| f.get_dict("DR")).transpose()?.flatten().map(|d| d.get_dict("Font")).transpose()?.flatten() {
+        let mut own_dr = crate::form::entry(&mut form, "DR", doc.new_dict()?)?;
+        let mut fonts = crate::form::entry(&mut own_dr, "Font", doc.new_dict()?)?;
+        for i in 0..dr.dict_len()? as i32 {
+            if let (Some(k), Some(v)) = (dr.get_dict_key(i)?, dr.get_dict_val(i)?) {
+                let k = String::from_utf8_lossy(&k.as_name()?).into_owned();
+                if fonts.get_dict(k.as_str())?.is_none() {
+                    fonts.dict_put(k.as_str(), map.graft_object(&v)?)?;
+                }
+            }
+        }
+    }
+    if from.as_ref().map(|f| f.get_dict("NeedAppearances")).transpose()?.flatten().is_some_and(|n| n.as_bool().unwrap_or(false)) {
+        form.dict_put("NeedAppearances", PdfObject::new_bool(true))?;
+    }
+
+    // gleiche Namen wären in PDF ein und dasselbe Feld → umbenennen
+    let mut incoming = HashSet::new();
+    for r in &roots {
+        if let Some(t) = r.get_dict("T")? {
+            incoming.insert(t.as_string()?);
+        }
+    }
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    for mut root in roots {
+        if let Some(t) = root.get_dict("T")?.map(|t| t.as_string()).transpose()? {
+            if taken.contains(&t) && !renamed.contains_key(&t) {
+                let new = (2..).map(|n| format!("{t}_{n}")).find(|n| !taken.contains(n) && !incoming.contains(n)).unwrap_or_default();
+                taken.insert(new.clone());
+                renamed.insert(t.clone(), new);
+            }
+            if let Some(new) = renamed.get(&t) {
+                root.dict_put("T", PdfObject::new_string(new)?)?;
+            }
+        }
+        // bisher vom Quellformular geerbtes Standard-Aussehen mitnehmen
+        if let (Some(da), None) = (&da, root.get_dict("DA")?) {
+            root.dict_put("DA", PdfObject::new_string(da)?)?;
+        }
+        fields.array_push(root)?;
     }
     Ok(())
 }
@@ -1421,6 +1866,48 @@ mod tests {
     }
 
     #[test]
+    fn seite_drehen_text_und_bild_liegen_gleich() {
+        use base64::Engine;
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size { width: 200.0, height: 300.0 }).unwrap();
+        let text = Item { text: "Hallo Welt\nzwei".into(), size: 18.0, ..item(Kind::Text, vec![[20.0, 30.0, 0.5], [150.0, 90.0, 0.5]]) };
+        let image = base64::engine::general_purpose::STANDARD.encode(test_png().0);
+        let img = Item { image, ..item(Kind::Image, vec![[30.0, 150.0, 0.5], [120.0, 210.0, 0.5]]) };
+        let shot = |items: &[Item], doc: &PdfDocument, name: &str| {
+            let path = tmp(name);
+            save(doc, items, &path, false, Crypt::Keep).unwrap();
+            let back = open(&path).unwrap();
+            let pix = back.load_page(0).unwrap().to_pixmap(&Matrix::IDENTITY, &Colorspace::device_rgb(), false, true).unwrap();
+            let taken = take_own(&back, 0..1).unwrap();
+            let _ = std::fs::remove_file(path);
+            (pix, taken)
+        };
+        let items = [text, img];
+        let (a, _) = shot(&items, &doc, "drehen-a");
+        page_op(&mut doc, &PageOp::Rotate { index: 0 }).unwrap();
+        // wie `afterRotate` im Frontend: Mitte wandert mit der Seite (Höhe vorher 300), rot + 90
+        let turned: Vec<Item> = items.iter().map(|it| {
+            let [p, q] = [it.points[0], it.points[1]];
+            let (cx, cy) = ((p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0);
+            let (dx, dy) = (300.0 - cy - cx, cx - cy);
+            Item { rot: 90.0, points: vec![[p[0] + dx, p[1] + dy, 0.5], [q[0] + dx, q[1] + dy, 0.5]], ..it.clone() }
+        }).collect();
+        let (b, taken) = shot(&turned, &doc, "drehen-b");
+        assert!(taken.iter().all(|i| i.rot == 90.0) && taken.len() == 2, "wieder bearbeitbar");
+        assert_eq!((b.width(), b.height()), (a.height(), a.width()));
+        let (mut dark, mut differs) = (0, 0);
+        for y in 0..a.height() {
+            for x in 0..a.width() {
+                let p = a.pixel(x as i32, y as i32).unwrap().components()[0];
+                let q = b.pixel((a.height() - 1 - y) as i32, x as i32).unwrap().components()[0];
+                dark += (p < 128) as i32;
+                differs += (p.abs_diff(q) > 128) as i32;
+            }
+        }
+        assert!(dark > 500 && differs < dark / 10, "Lage zum Seiteninhalt: {differs} von {dark}");
+    }
+
+    #[test]
     fn fremde_annotationen_bleiben() {
         let mut doc = PdfDocument::new();
         doc.new_page(Size::A4).unwrap();
@@ -1545,5 +2032,267 @@ mod tests {
         for p in [src, png, out] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    #[test]
+    fn gesperrte_pdf_einfuegen_meldet_fehler_und_aendert_nichts() {
+        let mut other = PdfDocument::new();
+        other.new_page(Size::A4).unwrap();
+        let src = tmp("insert-locked");
+        save_atomic(&other, &src, Crypt::Aes256("geheim")).unwrap();
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        let e = page_op(&mut doc, &PageOp::InsertFile { at: 1, path: src.clone() }).unwrap_err();
+        assert_eq!(e, NEED_PASSWORD);
+        assert_eq!(doc.page_count().unwrap(), 1);
+        let _ = std::fs::remove_file(src);
+    }
+
+    #[test]
+    fn einbrennen_nimmt_formularfelder_mit_und_behaelt_das_aussehen() {
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::new(200.0, 200.0)).unwrap();
+        for (kind, name, rect) in [("text", "T", [20.0, 20.0, 150.0, 50.0]), ("check", "H", [20.0, 80.0, 40.0, 100.0])] {
+            let f = crate::form::NewField { kind: kind.into(), name: name.into(), rect, options: vec![] };
+            crate::form::create(&mut doc, 0, &f).unwrap();
+        }
+        for f in crate::form::fields(&doc, 0).unwrap() {
+            let v = if f.kind == "check" { f.on.clone() } else { "Ausgefüllt".into() };
+            crate::form::set(&mut doc, 0, f.xref, &v).unwrap();
+        }
+        let (open_path, flat_path) = (tmp("bake-open"), tmp("bake-flat"));
+        save(&doc, &[], &open_path, false, Crypt::Keep).unwrap();
+        save(&doc, &[], &flat_path, true, Crypt::Keep).unwrap();
+        let (a, b) = (open(&open_path).unwrap(), open(&flat_path).unwrap());
+        assert!(crate::form::fields(&b, 0).unwrap().is_empty());
+        assert!(b.catalog().unwrap().get_dict("AcroForm").unwrap().is_none());
+        assert!(render_png(&a, 0, 1.0).unwrap() == render_png(&b, 0, 1.0).unwrap(), "Aussehen verändert");
+        let _ = (std::fs::remove_file(open_path), std::fs::remove_file(flat_path));
+    }
+
+    #[test]
+    fn riesige_seiten_und_bilder_bleiben_begrenzt() {
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::new(5000.0, 5000.0)).unwrap();
+        doc.new_page(Size::new(100.0, 1_000_000.0)).unwrap();
+        for i in 0..2 {
+            let png = render_png(&doc, i, 2.0).unwrap();
+            let dim = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as u64;
+            assert!(dim(16) * dim(20) <= 51_000_000, "{}x{}", dim(16), dim(20));
+        }
+        // nur der PNG-Kopf: 20 000 × 20 000 Pixel
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(20_000u32.to_be_bytes());
+        png.extend(20_000u32.to_be_bytes());
+        png.extend(b"\x08\x02\0\0\0\0\0\0\0\0\0\0\0IDAT\0\0\0\0\0\0\0\0IEND\0\0\0\0");
+        assert_eq!(image_b64(&png).unwrap_err(), "BILD_ZU_GROSS");
+    }
+
+    #[test]
+    fn extern_geaenderte_objekte_bleiben_stehen() {
+        let path = tmp("fingerprint");
+        let mut base = PdfDocument::new();
+        base.new_page(Size::A4).unwrap();
+        let all = all_kinds();
+        save(&base, &all, &path, false, Crypt::Keep).unwrap();
+        let doc = open(&path).unwrap();
+        let page = doc.load_pdf_page(0).unwrap();
+        // anderes Programm: erstes Objekt verschoben, Textfeld umgeschrieben
+        let mut moved = page.annotations().next().unwrap().object();
+        let mut rect = doc.new_array().unwrap();
+        for v in [400.0, 400.0, 480.0, 450.0] {
+            rect.array_push(PdfObject::new_real(v).unwrap()).unwrap();
+        }
+        moved.dict_put("Rect", rect).unwrap();
+        for a in page.annotations() {
+            let mut o = a.object();
+            if o.get_dict("Contents").unwrap().is_some_and(|c| c.as_string().unwrap() == "Frage") {
+                o.dict_put("Contents", PdfObject::new_string("Antwort").unwrap()).unwrap();
+            }
+        }
+        drop(page);
+        let taken = take_own(&doc, 0..1).unwrap();
+        assert_eq!(taken.len(), all.len() - 2);
+        save(&doc, &taken, &path, false, Crypt::Keep).unwrap();
+        let back = open(&path).unwrap();
+        assert_eq!(annotations(&back, 0).unwrap().len(), all.len());
+        let objects: Vec<_> = back.load_pdf_page(0).unwrap().annotations().map(|a| a.object()).collect();
+        assert!(objects.iter().any(|o| {
+            let r = o.get_dict("Rect").unwrap().unwrap();
+            (r.get_array(0).unwrap().unwrap().as_float().unwrap() - 400.0).abs() < 0.1
+        }));
+        assert!(objects.iter().any(|o| o.get_dict("Contents").unwrap().is_some_and(|c| c.as_string().unwrap() == "Antwort")));
+        // ohne Fingerabdruck (alte Dateien): wie bisher übernehmen
+        for mut o in objects {
+            o.dict_delete(FP_KEY).unwrap();
+        }
+        assert_eq!(take_own(&back, 0..1).unwrap().len(), all.len());
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Zwei Seiten: Link 1→2 (direkt und als benanntes Ziel), Textfeld "Name" und Radiogruppe über beide Seiten.
+    fn form_src() -> PdfDocument {
+        let pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /Dests << /zwei [4 0 R /Fit] >> /AcroForm << /Fields [7 0 R 8 0 R] /DA (/Helv 0 Tf 0 g) >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R 7 0 R 9 0 R] >> endobj\n\
+             4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [10 0 R] >> endobj\n\
+             5 0 obj << /Type /Annot /Subtype /Link /Rect [10 10 50 30] /Dest [4 0 R /XYZ 0 200 0] >> endobj\n\
+             6 0 obj << /Type /Annot /Subtype /Link /Rect [60 10 90 30] /A << /S /GoTo /D /zwei >> >> endobj\n\
+             7 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [10 100 100 120] >> endobj\n\
+             8 0 obj << /FT /Btn /Ff 49152 /T (Wahl) /V /Off /Kids [9 0 R 10 0 R] >> endobj\n\
+             9 0 obj << /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [10 170 20 180] >> endobj\n\
+             10 0 obj << /Type /Annot /Subtype /Widget /Parent 8 0 R /Rect [30 170 40 180] >> endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n";
+        PdfDocument::from_bytes(pdf.as_bytes()).unwrap()
+    }
+
+    fn root_fields(doc: &PdfDocument) -> Vec<(String, usize)> {
+        let fields = doc.catalog().unwrap().get_dict("AcroForm").unwrap().unwrap().get_dict("Fields").unwrap().unwrap();
+        (0..fields.len().unwrap() as i32)
+            .map(|i| {
+                let f = fields.get_array(i).unwrap().unwrap();
+                let kids = f.get_dict("Kids").unwrap().map_or(0, |k| k.len().unwrap());
+                (f.get_dict("T").unwrap().unwrap().as_string().unwrap(), kids)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn eingefuegte_seiten_behalten_felder_und_links() {
+        let path = tmp("insert-form");
+        save_atomic(&form_src(), &path, Crypt::Keep).unwrap();
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        page_op(&mut doc, &PageOp::InsertFile { at: 1, path: path.clone() }).unwrap();
+        page_op(&mut doc, &PageOp::InsertFile { at: 3, path: path.clone() }).unwrap();
+        let doc = PdfDocument::from_bytes(&to_bytes(&doc).unwrap()).unwrap();
+        let mut names = root_fields(&doc);
+        names.sort();
+        let want = [("Name", 0), ("Name_2", 0), ("Wahl", 2), ("Wahl_2", 2)].map(|(n, k)| (n.to_string(), k));
+        assert_eq!(names, want);
+        for (from, to) in [(1, 2), (3, 4)] {
+            let l = crate::nav::links(&doc, from).unwrap();
+            assert_eq!(l.iter().map(|l| l.page).collect::<Vec<_>>(), [to, to]);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Alles, was die gespeicherte Datei lesbar enthält (Streams entpackt).
+    fn entpackt(bytes: &[u8]) -> String {
+        let doc = PdfDocument::from_bytes(bytes).unwrap();
+        let mut o = mupdf::pdf::PdfWriteOptions::default();
+        o.set_decompress(true);
+        let mut out = Vec::new();
+        doc.write_to_with_options(&mut out, o).unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// Seite 2 wird von Links, benanntem Ziel, Lesezeichen, Öffnen-Aktion, Feld und Strukturbaum erreicht.
+    fn verwiesen() -> PdfDocument {
+        let pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /Dests << /ziel [4 0 R /Fit] >> /OpenAction [4 0 R /Fit] /Outlines 11 0 R /StructTreeRoot 14 0 R /AcroForm << /Fields [8 0 R] >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R] >> endobj\n\
+             4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 7 0 R /Annots [8 0 R] >> endobj\n\
+             5 0 obj << /Type /Annot /Subtype /Link /Rect [10 10 50 30] /Dest [4 0 R /XYZ 0 200 0] >> endobj\n\
+             6 0 obj << /Type /Annot /Subtype /Link /Rect [60 10 90 30] /A << /S /GoTo /D /ziel >> >> endobj\n\
+             7 0 obj << /Length 40 >> stream\nBT /F 12 Tf 9 9 Td (GEHEIMSEITE) Tj ET\nendstream endobj\n\
+             8 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /V (GEHEIMWERT) /Rect [10 100 100 120] >> endobj\n\
+             11 0 obj << /Type /Outlines /First 12 0 R /Last 12 0 R /Count 2 >> endobj\n\
+             12 0 obj << /Title (Kapitel) /Parent 11 0 R /Dest [4 0 R /XYZ 0 100 0] /First 13 0 R /Last 13 0 R /Count 1 >> endobj\n\
+             13 0 obj << /Title (Unterpunkt) /Parent 12 0 R /A << /S /GoTo /D /ziel >> >> endobj\n\
+             14 0 obj << /Type /StructTreeRoot /K 15 0 R >> endobj\n\
+             15 0 obj << /Type /StructElem /S /P /P 14 0 R /Pg 4 0 R /K 0 /ActualText (GEHEIMALT) >> endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n";
+        PdfDocument::from_bytes(pdf.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn geloeschte_seite_bleibt_nicht_in_der_datei() {
+        let mut doc = verwiesen();
+        assert!(entpackt(&to_bytes(&doc).unwrap()).contains("GEHEIMSEITE"));
+        page_op(&mut doc, &PageOp::Delete { index: 1 }).unwrap();
+        let bytes = to_bytes(&doc).unwrap();
+        let text = entpackt(&bytes);
+        assert!(!text.contains("GEHEIM"), "{text}");
+        assert!(text.contains("Kapitel") && text.contains("Unterpunkt"), "Lesezeichen bleiben");
+        let back = PdfDocument::from_bytes(&bytes).unwrap();
+        assert!(crate::nav::links(&back, 0).unwrap().is_empty());
+
+        // Seitenkopie (Zwischenablage) und Mehrfachlöschen gehen denselben Weg
+        copy_pages(&verwiesen(), &[0], &[]).unwrap();
+        let clip = PAGE_CLIP.lock().unwrap().clone().unwrap();
+        assert!(!entpackt(&clip).contains("GEHEIM"));
+        let mut doc = verwiesen();
+        page_op(&mut doc, &PageOp::DeletePages { indices: vec![1] }).unwrap();
+        assert!(!entpackt(&to_bytes(&doc).unwrap()).contains("GEHEIM"));
+    }
+
+    /// 2×1 Pixel CMYK-JPEG mit Farbprofil-Feld, wie es Kameras und Druckvorlagen liefern.
+    const CMYK_JPEG: &str = "/9j/7gAOQWRvYmUAZAAAAAAC/9sAQwADAgIDAgIDAwMDBAMDBAUIBQUEBAUKBwcGCAwKDAwLCgsLDQ4SEA0OEQ4LCxAWEBETFBUVFQwPFxgWFBgSFBUU/9sAQwEDBAQFBAUJBQUJFA0LDRQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU/8AAFAgAAQACBAEiAAIRAQMRAQQiAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/aAA4EAQACEQMRBAAAPwDxv4i/8lB8T/8AYUuv/RrUUUV/f+F/gU/Rfkf0Hw9/yJsH/wBeqf8A6Qj9Uh0FFFFf/9k=";
+
+    #[test]
+    fn bildstempel_mit_anderem_farbraum_bleibt_lesbar() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        let it = Item { image: CMYK_JPEG.into(), ..item(Kind::Image, vec![[10.0, 10.0, 0.5], [50.0, 30.0, 0.5]]) };
+        add_items(&mut doc, &[it], true).unwrap();
+        let back = take_own(&doc, 0..1).unwrap();
+        assert_eq!(back.len(), 1);
+        assert!(!back[0].image.is_empty(), "CMYK-Bild nicht gelesen");
+
+        // Farbraum als Array (wie ICCBased) samt Transparenz: als RGBA gelesen, Alpha unverändert
+        let (png, _) = test_png();
+        let it = Item { image: STANDARD.encode(png), ..item(Kind::Image, vec![[10.0, 10.0, 0.5], [50.0, 30.0, 0.5]]) };
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        add_items(&mut doc, std::slice::from_ref(&it), true).unwrap();
+        let mut img = doc.load_pdf_page(0).unwrap().annotations().next().unwrap().object();
+        for k in ["AP", "N", "Resources", "XObject", "I"] {
+            img = img.get_dict(k).unwrap().unwrap();
+        }
+        let alpha = img.get_dict("SMask").unwrap().unwrap().read_stream().unwrap();
+        let mut cs = doc.new_array().unwrap();
+        cs.array_push(PdfObject::new_name("CalRGB").unwrap()).unwrap();
+        let mut white = doc.new_array().unwrap();
+        for v in [0.9505, 1.0, 1.089] {
+            white.array_push(PdfObject::new_real(v).unwrap()).unwrap();
+        }
+        let mut params = doc.new_dict().unwrap();
+        params.dict_put("WhitePoint", white).unwrap();
+        cs.array_push(params).unwrap();
+        img.dict_put("ColorSpace", cs).unwrap();
+        let back = take_own(&doc, 0..1).unwrap();
+        let out = STANDARD.decode(&back[0].image).unwrap();
+        let mut d = PdfDocument::new();
+        let again = d.add_image(&Image::from_bytes(&out).unwrap()).unwrap();
+        assert_eq!(again.get_dict("SMask").unwrap().expect("Transparenz fehlt").read_stream().unwrap(), alpha);
+    }
+
+    #[test]
+    fn seite_mit_defektem_feld_laesst_sich_loeschen() {
+        let pdf = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n\
+             4 0 obj << /Type /Page /Parent 2 0 R /Annots [5 0 R] >> endobj\n\
+             5 0 obj << /Type /Annot /Subtype /Widget /T (x) /V (GEHEIM) /Rect [10 10 50 30] >> endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n";
+        let mut doc = PdfDocument::from_bytes(pdf.as_bytes()).unwrap();
+        page_op(&mut doc, &PageOp::Delete { index: 1 }).unwrap();
+        assert!(!entpackt(&to_bytes(&doc).unwrap()).contains("GEHEIM"));
+    }
+
+    #[test]
+    fn kopierte_einzelseite_ohne_haengende_links() {
+        copy_pages(&form_src(), &[0], &[]).unwrap();
+        let mut doc = PdfDocument::new();
+        doc.new_page(Size::A4).unwrap();
+        page_op(&mut doc, &PageOp::Paste { at: 1 }).unwrap();
+        let doc = PdfDocument::from_bytes(&to_bytes(&doc).unwrap()).unwrap();
+        assert_eq!(doc.page_count().unwrap(), 2);
+        assert!(crate::nav::links(&doc, 1).unwrap().is_empty());
+        let mut names = root_fields(&doc);
+        names.sort();
+        assert_eq!(names, [("Name".to_string(), 0), ("Wahl".to_string(), 1)]);
     }
 }

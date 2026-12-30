@@ -1,31 +1,37 @@
 # Lizenz-Audit PDF Note
 
+> **Datierter Stichtagsbericht.** Befunde, Zahlen und Versionsangaben gelten für den jeweils genannten Prüftag und werden nicht fortgeschrieben. Die Statusspalte der Risiko-Matrix ist zuletzt am 2026-12-24 (v1.4.1) nachgezogen. Maßgeblich für eine ausgelieferte Version sind die beim Build erzeugten Listen im Installer (`licenses/`).
+
 Stand: 2026-10-27 · Issues: #4 (Sammel-Issue) mit #7–#14 · geprüfter Commit: `9e3b436` (`master` = `second`) · Version 1.2.0 · Nachtrag 2026-10-27: R3 entschieden (#9), Y4 geklärt (#11) · Nachtrag 2026-11-03: Voll-Audit (#20, #21), siehe „Nachtrag 2026-11 – Voll-Audit“ · Nachtrag 2026-11-14: Copyleft-Übersicht (#20), RY1–RY5 behoben, Lizenz-Kurzfassungen und kommerzielle Bewertung (#21, #32) · Nachtrag 2026-12-14: Inventar nach Dependabot-Updates (#53), Herkunftshinweise im eigenen Code (#52)
 Ziel der Veröffentlichung: Repo öffentlich + Windows-Installer (NSIS) als GitHub-Release.
 
 > Dies ist eine technische Compliance-Analyse, keine Rechtsberatung. Punkte mit **UNKLAR** brauchen eine manuelle (ggf. juristische) Prüfung.
 
-## Ergebnis in einem Satz
+## Ergebnis in einem Satz (Stand des ersten Prüftags, 2026-10-27)
 
 Die Projektlizenz **AGPL-3.0-only** ist mit allen gefundenen Komponenten kompatibel – es gibt **keinen Copyleft-Konflikt im Quellcode**. Die Risiken liegen bei den **Pflichten der Binärverteilung**: Der Installer enthält keine Drittanbieter-Lizenztexte, es fehlt ein Quellcode-Angebot nach AGPL §6, und Microsofts quelloffen nicht verfügbare `WebView2LoaderStatic.lib` wird statisch in die AGPL-Binary gelinkt (als System Library eingeordnet, bewusst akzeptiertes Restrisiko – R3).
 
+**Stand 2026-12-24:** Lizenzsammlung, Quellcode-Angebot und „Über / Lizenzen“ sind umgesetzt. Bestehen bleiben das akzeptierte Restrisiko R3 und die „Offenen Fragen“ weiter unten.
+
 ## Risiko-Matrix
+
+Die Befundspalte beschreibt den Zustand am Prüftag, die Statusspalte den Stand heute.
 
 | ID | Stufe | Befund | Status |
 |---|---|---|---|
-| R1 | 🔴 RED | Installer liefert außer `LICENSE` (AGPL) und `tessdata/LICENSE` **keine** Lizenztexte/Copyright-Hinweise der ~240 gebündelten Komponenten mit (MIT, BSD, ISC, Apache-2.0, OFL-1.1, Unicode-3.0, MPL-2.0, Zlib, IJG …). Das JS-Bundle enthält 0 Lizenzkommentare (Minifier entfernt sie). Verstoß gegen die Bedingung „copyright notice and permission notice shall be included“ bei jeder Binärweitergabe. | offen → #7 |
+| R1 | 🔴 RED | Installer liefert außer `LICENSE` (AGPL) und `tessdata/LICENSE` **keine** Lizenztexte/Copyright-Hinweise der ~240 gebündelten Komponenten mit (MIT, BSD, ISC, Apache-2.0, OFL-1.1, Unicode-3.0, MPL-2.0, Zlib, IJG …). Das JS-Bundle enthält 0 Lizenzkommentare (Minifier entfernt sie). Verstoß gegen die Bedingung „copyright notice and permission notice shall be included“ bei jeder Binärweitergabe. | erledigt (#7: `scripts/licenses.mjs` erzeugt die Sammlung beim Build, CI prüft sie im Installer) |
 | R2 | 🔴 RED | **AGPL §6 – Corresponding Source** für jede Binär-Weitergabe: Repo ist privat, Releases verweisen nicht auf den Quellstand, MuPDF-C-Quellen kommen über `mupdf-sys` von crates.io. Muss vor der ersten öffentlichen Installer-Weitergabe gelöst sein. | erledigt (#16: Repo öffentlich, Release-Notiz mit Quell-Tag, Release-Assets SOURCE.md + MuPDF-Quellen) |
 | R3 | 🟡 YELLOW (akzeptiert) | `webview2-com-sys` linkt unter MSVC Microsofts **`WebView2LoaderStatic.lib`** (SDK 1.0.3800.47, BSD-artig, nur Binär) **statisch** in die Binary. AGPL §1/§6 verlangt Quellcode für das Gesamtwerk außer „System Libraries“. Der Loader dient nur dazu, die WebView2-Laufzeit von Windows zu nutzen (§1 (b) erfüllt). Strittig ist nur §1 (a), weil er mit dem SDK und nicht mit der Laufzeit kommt. Entscheidung: als System Library behandeln, Restrisiko gering; zusätzliche Erlaubnis nach §7 für den eigenen Code. | entschieden → #9, siehe „Entscheidung R3“ |
-| Y1 | 🟡 YELLOW | `mupdf-sys` baut unter MSVC die **gesamte** `libmupdf`/`libthirdparty` (msbuild ignoriert die `make`-Feature-Schalter). Bisher nicht genannt: zxing-cpp (Apache-2.0), zint (BSD-3-Clause), gumbo-parser (Apache-2.0), MuJS (ISC), extract (AGPL-3.0), brotli (MIT), Leptonica-Lizenztext fehlt im Crate. Was der Linker tatsächlich übernimmt, ist **UNKLAR**. | Notices im PR ergänzt (#14) (konservativ); Verifikation → #10 |
-| Y2 | 🟡 YELLOW | FreeType als „FTL“ aufgeführt. Die FTL ist wegen der Werbeklausel **mit der GPLv2 unvereinbar** (mit GPLv3/AGPLv3 laut FreeType vereinbar); gewählt ist die Alternative **GPL-2.0-or-later**. | im PR korrigiert (#14) |
-| Y3 | 🟡 YELLOW | Transitive Rust-Crates fehlen in `THIRD-PARTY-NOTICES.md`, darunter **MPL-2.0** (`cssparser`, `selectors`, `dtoa-short`, `option-ext` – MPL §3.2 verlangt Hinweis auf Bezugsquelle des Quellcodes), **Unicode-3.0** (ICU4X), BSD-3-Clause, Zlib, `tao` (nur Apache-2.0). | im PR zusammengefasst (#14); Volltexte → R1 (#7) |
-| Y4 | 🟢 GREEN (geklärt) | URW-Base-14-Schriften werden **vollständig in Nutzer-PDFs eingebettet** (Textbearbeitung, Notizbuch, OCR-Ebene). Am Original belegt: `OFL-1.1 OR (AGPL-3.0-only WITH PS-or-PDF-font-exception-20170817)`. Beide Lizenzen erlauben das Einbetten, ohne dass die AGPL auf das Dokument übergreift. Lizenztexte in `THIRD-PARTY-LICENSES/`. | geklärt → #11, siehe „Ergebnis Y4“; Auslieferung der Texte → R1 (#7) |
-| Y5 | 🟡 YELLOW | AGPL §5(d): Programme mit interaktiver Oberfläche sollen „Appropriate Legal Notices“ anzeigen (Copyright, keine Gewährleistung, Lizenz, Weg zum Lizenztext). Die App hat kein „Über/Lizenzen“. | offen → #12 |
-| Y6 | 🟡 YELLOW | Kein Copyright-Vermerk des Projekts (weder `README`, `LICENSE` noch Quelltext). | im PR ergänzt (#14) |
-| Y7 | 🟡 YELLOW | `spikes/ink-test.html` enthält perfect-freehand inline, aber nur „MIT, (c) …“ statt des vollständigen MIT-Hinweises. | im PR ergänzt (#14) |
-| Y8 | 🟡 YELLOW | AGPL §5(a): geänderte Datei `vendor/mupdf/src/device/native.rs` ohne Änderungsvermerk/Datum; `PATCH.md` ohne Datum. | im PR ergänzt (#14) |
+| Y1 | 🟡 YELLOW | `mupdf-sys` baut unter MSVC die **gesamte** `libmupdf`/`libthirdparty` (msbuild ignoriert die `make`-Feature-Schalter). Bisher nicht genannt: zxing-cpp (Apache-2.0), zint (BSD-3-Clause), gumbo-parser (Apache-2.0), MuJS (ISC), extract (AGPL-3.0), brotli (MIT), Leptonica-Lizenztext fehlt im Crate. Was der Linker tatsächlich übernimmt, ist **UNKLAR**. | erledigt (#10: Linkmap, siehe „Nachtrag 2026-12-24“) |
+| Y2 | 🟡 YELLOW | FreeType als „FTL“ aufgeführt. Die FTL ist wegen der Werbeklausel **mit der GPLv2 unvereinbar** (mit GPLv3/AGPLv3 laut FreeType vereinbar); gewählt ist die Alternative **GPL-2.0-or-later**. | erledigt (#14) |
+| Y3 | 🟡 YELLOW | Transitive Rust-Crates fehlen in `THIRD-PARTY-NOTICES.md`, darunter **MPL-2.0** (`cssparser`, `selectors`, `dtoa-short`, `option-ext` – MPL §3.2 verlangt Hinweis auf Bezugsquelle des Quellcodes), **Unicode-3.0** (ICU4X), BSD-3-Clause, Zlib, `tao` (nur Apache-2.0). | erledigt (#14; Volltexte über #7) |
+| Y4 | 🟢 GREEN (geklärt) | URW-Base-14-Schriften werden **vollständig in Nutzer-PDFs eingebettet** (Textbearbeitung, Notizbuch, OCR-Ebene). Am Original belegt: `OFL-1.1 OR (AGPL-3.0-only WITH PS-or-PDF-font-exception-20170817)`. Beide Lizenzen erlauben das Einbetten, ohne dass die AGPL auf das Dokument übergreift. Lizenztexte in `THIRD-PARTY-LICENSES/`. | geklärt (#11), siehe „Ergebnis Y4“; Texte werden ausgeliefert |
+| Y5 | 🟡 YELLOW | AGPL §5(d): Programme mit interaktiver Oberfläche sollen „Appropriate Legal Notices“ anzeigen (Copyright, keine Gewährleistung, Lizenz, Weg zum Lizenztext). Die App hat kein „Über/Lizenzen“. | erledigt (#12: Hilfe → „Über / Lizenzen“) |
+| Y6 | 🟡 YELLOW | Kein Copyright-Vermerk des Projekts (weder `README`, `LICENSE` noch Quelltext). | erledigt (#14) |
+| Y7 | 🟡 YELLOW | `spikes/ink-test.html` enthält perfect-freehand inline, aber nur „MIT, (c) …“ statt des vollständigen MIT-Hinweises. | erledigt (#14; `spikes/` inzwischen entfernt) |
+| Y8 | 🟡 YELLOW | AGPL §5(a): geänderte Datei `vendor/mupdf/src/device/native.rs` ohne Änderungsvermerk/Datum; `PATCH.md` ohne Datum. | erledigt (#14) |
 | Y9 | 🟡 YELLOW (UNKLAR) | Herkunft des App-Icons (`src-tauri/icons/*`) war nicht dokumentiert. Icon ersetzt durch eigenes, mit Google Gemini erzeugtes Logo; Herkunft in `THIRD-PARTY-NOTICES.md` (App-Icon). | erledigt → #13 |
-| Y10 | 🟡 YELLOW | IJG-Lizenz (libjpeg) verlangt in der Dokumentation den Satz „This software is based in part on the work of the Independent JPEG Group“. Fehlte. | im PR ergänzt (#14) |
+| Y10 | 🟡 YELLOW | IJG-Lizenz (libjpeg) verlangt in der Dokumentation den Satz „This software is based in part on the work of the Independent JPEG Group“. Fehlte. | erledigt (#14) |
 | G | 🟢 GREEN | Alle übrigen Komponenten: permissiv bzw. AGPL-kompatibel, keine Lizenz fehlt, keine NC/proprietären Lizenzen im Quellbaum. Dev-Abhängigkeiten (u. a. `lightningcss` MPL-2.0, `caniuse-lite` CC-BY-4.0) werden nicht ausgeliefert. Spikes (`pdfium-render`, PDFium) werden nicht ausgeliefert. | – |
 
 ## Phase 1 – Inventar
@@ -40,8 +46,8 @@ Die Projektlizenz **AGPL-3.0-only** ist mit allen gefundenen Komponenten kompati
 **Paketmanager**
 | Quelle | Umfang |
 |---|---|
-| `src-tauri/Cargo.lock` | 218 Crates (Stand 2026-12-14; Windows/MSVC, normal; davon 138 gelinkt, 80 nur Proc-Macros und deren Abhängigkeiten) + 27 reine Build-Crates – Anhang A/B |
-| `package-lock.json` | 304 Einträge (Stand 2026-12-14, Anhang D), davon 19 ohne `dev`-Flag, 10 tatsächlich im `dist`-Bundle – Anhang C/D |
+| `src-tauri/Cargo.lock` | 218 Crates (Stand 2026-12-14; Windows/MSVC, normal; davon 138 gelinkt, 80 nur Proc-Macros und deren Abhängigkeiten) + 27 reine Build-Crates |
+| `package-lock.json` | 304 Einträge (Stand 2026-12-14), davon 19 ohne `dev`-Flag, 10 tatsächlich im `dist`-Bundle |
 | `spikes/*/Cargo.lock` | Wegwerf-Spikes, nicht ausgeliefert |
 
 **Vendor / inline / native Bibliotheken**
@@ -90,117 +96,11 @@ Gebaute MuPDF-Drittbibliotheken unter MSVC (`platform/win32/libmupdf.vcxproj` + 
 
 ## Phase 4 – Pflichten-Check
 
-| Lizenz | Pflicht bei Binärweitergabe | erfüllt? |
-|---|---|---|
-| AGPL-3.0 (MuPDF, eigenes Werk) | Lizenztext beilegen; Corresponding Source anbieten (§6); geänderte Dateien kennzeichnen mit Datum (§5a); Appropriate Legal Notices in UI (§5d) | Text ✅ · Quelle ❌ R2 · Vermerk ✅ (PR) · UI ❌ Y5 |
-| MIT / ISC / BSD / Zlib / Unicode-3.0 / 0BSD | Copyright + Lizenztext in Kopien/Doku | ❌ R1 |
-| Apache-2.0 | Lizenztext beilegen; vorhandene `NOTICE`-Dateien weitergeben (§4d); Änderungen kennzeichnen | Text ❌ R1 · Upstream-`NOTICE`-Dateien: in keinem der 218 Crates, in `mupdf-sys/thirdparty` und in `mathjax-full` keine gefunden ✅ (tessdata_fast: nur `LICENSE` übernommen, Upstream-Repo gegenprüfen) · keine Änderungen ✅ |
-| MPL-2.0 | Hinweis auf Bezugsquelle der Quellform + Lizenztext | ❌ R1 (Hinweis im PR) |
-| OFL-1.1 (Manrope, IBM Plex Mono, URW) | Copyright + Lizenz bei jeder Kopie der Fonts | ❌ R1 (URW-Text liegt in `THIRD-PARTY-LICENSES/`) |
-| IJG (libjpeg) | Satz „based in part on the work of the Independent JPEG Group“ in der Doku | ✅ (PR) |
-| FreeType (GPL-2.0+) | GPL-Pflichten, über AGPL ohnehin erfüllt | ✅ mit R2 |
-| Microsoft WebView2-SDK | Copyright + Lizenzbedingungen in der Doku wiedergeben | ❌ R1 (Text liegt in `THIRD-PARTY-LICENSES/`, muss in den Installer); Grundsatzfrage R3 entschieden |
-| NSIS | keine Attributionspflicht für den Stub | ✅ |
+Ersetzt durch „Pflichten bei Weitergabe des Installers“ weiter unten (dort der erfüllte Stand).
 
 ## Phase 5 – Deliverables
 
-### SBOM-Auszug (ausgelieferte Hauptkomponenten)
-
-Vollständige Listen: Anhang A–D. Versionen hier nur als Hauptversion (bei `0.x` die Minor-Stufe); die exakten Versionen jedes Builds stehen in `licenses/rust-crates.html` und `licenses/npm-bundle.md` im Installer (erzeugt von `scripts/licenses.mjs` aus den Lockfiles).
-
-| Komponente | Version | Lizenz | Typ | Pfad / Herkunft | Status / Aktion |
-|---|---|---|---|---|---|
-| PDF Note (eigener Code) | 1.2.0 | AGPL-3.0-only | Strong Copyleft | `src/`, `src-tauri/src/` | 🟡 Copyright-Vermerk (Y6, PR), Legal Notices in UI (Y5) |
-| MuPDF (C) | über mupdf-sys 0.8.0 | AGPL-3.0-or-later | Strong Copyleft | crates.io `mupdf-sys` | 🔴 Quellangebot R2 |
-| `mupdf` (Rust) | 0.8.0 | AGPL-3.0 | Strong Copyleft | `vendor/mupdf/` (gepatcht) | 🟡 Änderungsvermerk (Y8, PR) |
-| jbig2dec | MuPDF-thirdparty | AGPL-3.0-or-later | Strong Copyleft | mupdf-sys | 🟢 mit R2 |
-| extract | MuPDF-thirdparty | AGPL-3.0 | Strong Copyleft | mupdf-sys (MSVC) | 🟡 Y1 Verlinkung prüfen |
-| FreeType | MuPDF-thirdparty | FTL OR GPL-2.0-or-later → **GPL-2.0+** | Strong Copyleft | mupdf-sys | 🟡 Y2 (PR) |
-| HarfBuzz | MuPDF-thirdparty | MIT („Old MIT“) | Permissiv | mupdf-sys | 🔴 R1 |
-| lcms2 (lcms2mt) | MuPDF-thirdparty | MIT | Permissiv | mupdf-sys | 🔴 R1 |
-| libjpeg | MuPDF-thirdparty | IJG | Permissiv | mupdf-sys | 🔴 R1, IJG-Satz (Y10, PR) |
-| OpenJPEG | MuPDF-thirdparty | BSD-2-Clause | Permissiv | mupdf-sys | 🔴 R1 |
-| zlib | MuPDF-thirdparty | Zlib | Permissiv | mupdf-sys | 🔴 R1 |
-| Tesseract | MuPDF-thirdparty | Apache-2.0 | Permissiv | mupdf-sys | 🔴 R1 |
-| Leptonica | MuPDF-thirdparty | BSD-2-Clause | Permissiv | mupdf-sys (Lizenzdatei fehlt im Crate) | 🔴 R1 – Text von Upstream holen |
-| zxing-cpp | MuPDF-thirdparty | Apache-2.0 | Permissiv | mupdf-sys (MSVC, `FZ_ENABLE_BARCODE=1`) | 🟡 Y1 |
-| zint (Backend) | MuPDF-thirdparty | BSD-3-Clause | Permissiv | mupdf-sys (MSVC) | 🟡 Y1 |
-| gumbo-parser | MuPDF-thirdparty | Apache-2.0 | Permissiv | mupdf-sys (MSVC, gelinkt über FB2/TXT/Office) | 🟡 Y1 |
-| MuJS | MuPDF-thirdparty | ISC | Permissiv | mupdf-sys (MSVC, JS aus) | 🟡 Y1 |
-| brotli (C) | MuPDF-thirdparty | MIT | Permissiv | mupdf-sys (MSVC, Brotli aus) | 🟡 Y1 |
-| URW-Base-14-Fonts | MuPDF `resources/fonts/urw` | OFL-1.1 OR (AGPL-3.0-only WITH PS-or-PDF-font-exception-20170817) | Schrift | mupdf-sys | 🟢 Y4, Text → R1 |
-| WebView2 Loader (static) | SDK 1.0.3800.47 in webview2-com-sys 0.39.1 | Microsoft (BSD-artig), nur Binär | Proprietär/Binär | crates.io | 🟡 R3 akzeptiert, Text → R1 |
-| Tauri, wry, tao, Plugins | 2.x / 0.58 / 0.38 | MIT OR Apache-2.0 (tao: Apache-2.0) | Permissiv | crates.io / npm | 🔴 R1 |
-| windows, windows-sys, webview2-com | 0.62 / 0.61 / 0.39 | MIT OR Apache-2.0 / MIT | Permissiv | crates.io | 🔴 R1 |
-| ICU4X (`icu_*`, `zerovec`, …) | 2.x | Unicode-3.0 | Permissiv | crates.io (über `url`/`idna`) | 🔴 R1 |
-| `cssparser`, `selectors`, `dtoa-short`, `option-ext` | 0.38 / 0.41 / 0.3 / 0.2 | MPL-2.0 | Weak Copyleft | crates.io (Tauri-Utils, `dirs`) | 🟡 Y3 (PR) + R1 |
-| `serde`, `serde_json`, `base64` | 1.0 / 1.0 / 0.23 | MIT OR Apache-2.0 | Permissiv | crates.io | 🔴 R1 |
-| `rfd` | 0.18 | MIT | Permissiv | crates.io | 🔴 R1 |
-| React, React DOM, scheduler | 19.x / 0.28 | MIT | Permissiv | npm, im Bundle | 🔴 R1 |
-| Zod | 4.x | MIT | Permissiv | npm, im Bundle | 🔴 R1 |
-| perfect-freehand | 1.2.3 | MIT | Permissiv | seit v1.3.0 nicht mehr im Bundle (B6), nur inline in Spike | 🔴 R1, Spike Y7 (PR) |
-| lucide-react | 1.x | ISC (+ MIT Feather) | Permissiv | npm, im Bundle | 🔴 R1 |
-| mathjax-full | 3.2.2 | Apache-2.0 | Permissiv | npm, im Bundle | 🔴 R1 |
-| @tauri-apps/api, plugin-dialog | 2.x | MIT OR Apache-2.0 | Permissiv | npm, im Bundle | 🔴 R1 |
-| Manrope | 5.x (Fontsource) | OFL-1.1 | Schrift | npm, im Bundle | 🔴 R1 |
-| IBM Plex Mono | 5.x (Fontsource) | OFL-1.1 | Schrift | npm, im Bundle | 🔴 R1 |
-| Tesseract-Modelle deu/eng | 4.1.0 | Apache-2.0 | Daten | `src-tauri/resources/tessdata/` | 🟢 Lizenz liegt bei |
-| App-Icon | 2026 | AGPL-3.0-only (eigenes Werk) | Asset | `src-tauri/icons/` | 🟢 Y9 |
-| pdfium-render, PDFium | 0.9.4 / 157 | MIT OR Apache-2.0 / Apache-2.0, BSD-3 | Permissiv | nur `spikes/` | 🟢 nicht ausgeliefert |
-
-### Action Plan
-
-**Vor dem Öffentlich-Stellen des Repos** (Quellcode-Veröffentlichung)
-1. PR `second → master` mit den Korrekturen dieses Audits mergen (Y2, Y3, Y6, Y7, Y8, Y10, Y1 als konservative Liste).
-2. ~~Y9 klären~~ – erledigt: neues, eigenes Icon (Gemini), Herkunft in `THIRD-PARTY-NOTICES.md`.
-
-**Vor der ersten öffentlichen Installer-Weitergabe** (Binärverteilung)
-3. **R1 – Lizenzsammlung erzeugen und ausliefern**
-   - Rust: `cargo about generate` (MIT OR Apache-2.0) mit `about.toml` (`accepted = [...]`, `targets = ["x86_64-pc-windows-msvc"]`) → `THIRD-PARTY-LICENSES/rust.html` o. ä.
-   - npm: Vite-Option `build.license: true` (seit Vite 7, erzeugt `dist/.vite/license.md` aller gebündelten Pakete) oder `license-checker-rseidelsohn --production`.
-   - MuPDF-C-Bibliotheken: Lizenzdateien aus `mupdf-sys-0.8.0/mupdf/thirdparty/*/{COPYING,LICENSE*}` sowie Leptonica-Lizenz von Upstream kopieren.
-   - Fonts: `OFL.txt` von Manrope und IBM Plex Mono (`node_modules/@fontsource*/…/LICENSE`); URW: `THIRD-PARTY-LICENSES/URW-Base35-*.txt` (liegt bereits vor).
-   - WebView2-SDK-Lizenztext: `THIRD-PARTY-LICENSES/webview2-sdk-LICENSE.txt` (liegt bereits vor).
-   - Alles per `bundle.resources` in den Installer (z. B. `"../THIRD-PARTY-LICENSES/*": "licenses/"`) und im CI prüfen, dass die Dateien im NSIS-Paket landen.
-4. **R2 – Corresponding Source**: Repo öffentlich, jedes Release mit Tag; im Release-Text und in der App: „Quellcode: https://github.com/felix-d-git/pdf-note/tree/vX.Y.Z“. Weil MuPDF über crates.io kommt, zusätzlich `mupdf-sys-0.8.0.crate` als Release-Asset anhängen oder ausdrücklich auf crates.io verweisen (AGPL §6(d) erlaubt Drittserver, wenn die Verfügbarkeit gesichert ist – ein eigenes Asset ist robuster). Vorlage `SOURCE.md` siehe unten.
-5. ~~**R3 – WebView2 Loader**: Entscheidung treffen~~ – erledigt: Option „Risiko mit Begründung akzeptieren“, siehe „Entscheidung R3“. Die Einschätzung dort setzt voraus, dass R1 und R2 vor dem ersten öffentlichen Installer erledigt sind.
-6. **Y1 – Verlinkung verifizieren**: Release-Build mit `/MAP` bzw. `dumpbin /SYMBOLS` auswerten, welche Drittbibliotheken tatsächlich in `pdf-note.exe` landen; Notices danach präzisieren (lieber zu viel als zu wenig nennen).
-7. ~~**Y4 – URW-Fonts**: Lizenz belegen und zitieren~~ – erledigt, siehe „Ergebnis Y4“ und `THIRD-PARTY-NOTICES.md`.
-8. **Y5 – „Über / Lizenzen“** in der App (Hilfe-Dialog): Copyright, „ohne jede Gewährleistung“, AGPL-3.0, Link/Datei zum Lizenztext, Quellcode-URL, Liste der Drittlizenzen (aus R1).
-
-**Dauerhaft**
-9. Dependabot-Updates ändern die Crate-/npm-Liste: Lizenzsammlung (R1) im Build erzeugen statt von Hand pflegen; im CI `cargo deny check licenses` mit Allowlist (AGPL-3.0, MPL-2.0, MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, 0BSD, CC0-1.0, MIT-0, Unicode-3.0, Unlicense, OFL-1.1) als Schranke gegen neue inkompatible Lizenzen.
-
-### Vorlagen
-
-**Copyright-Kopf für `README.md` / Über-Dialog**
-```
-PDF Note – Copyright (C) 2026 felix-d-git
-This program comes with ABSOLUTELY NO WARRANTY. This is free software,
-licensed under the GNU Affero General Public License v3.0 only.
-Source code: https://github.com/felix-d-git/pdf-note
-```
-
-**`SOURCE.md` (Release-Asset / Installer)**
-```
-Corresponding Source (AGPL-3.0 §6) für PDF Note vX.Y.Z
-
-- Quellcode dieses Releases: https://github.com/felix-d-git/pdf-note/tree/vX.Y.Z
-  (inkl. vendor/mupdf mit Patch, Cargo.lock, package-lock.json)
-- MuPDF-C-Quellen: mupdf-sys 0.8.0, als Release-Asset mupdf-sys-0.8.0.crate
-  und unter https://crates.io/crates/mupdf-sys/0.8.0
-- Build: npm ci && npm run tauri build (Windows, MSVC, LLVM für bindgen)
-Dieses Angebot gilt mindestens drei Jahre ab Veröffentlichung des Releases.
-```
-
-**`about.toml` (cargo-about)**
-```toml
-accepted = ["AGPL-3.0", "MPL-2.0", "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause",
-            "ISC", "Zlib", "0BSD", "CC0-1.0", "MIT-0", "Unicode-3.0", "Unlicense"]
-targets = ["x86_64-pc-windows-msvc"]
-ignore-build-dependencies = true
-ignore-dev-dependencies = true
-```
+SBOM-Auszug, Action Plan und Vorlagen vom Prüftag sind gestrichen: alle Aktionen sind umgesetzt (Risiko-Matrix), die Listen erzeugt der Build, die Vorlagen sind heute `SOURCE.md` und `src-tauri/about.toml`. Der alte Text steht in der Git-Historie.
 
 ## Entscheidung R3 – Microsoft WebView2 Loader (#9)
 
@@ -275,7 +175,7 @@ Geprüft 2026-11-03 auf Commit `074b997`: Lizenzdateien aller npm-Pakete (240 in
 
 | ID | Stufe | Befund | Status |
 |---|---|---|---|
-| M1 | 🔴 RED | Unter MSVC bleiben FB2/MOBI/TXT/Office an → HTML-Engine → `fz_lookup_hyphenator` → `hyph-all.zip` (tex-hyphen, 48 Sprachen: überwiegend MIT, aber LPPL für ca/hr/is/ru/sv/th/tr, LGPL für hy/lv/hu, **ro ohne Lizenz**), ohne Hinweis ausgeliefert. Doku behauptete `FZ_ENABLE_HYPHEN=0`. | behoben: `.cargo/config.toml` `_CL_ = /DFZ_ENABLE_HYPHEN#0`; Linkmap schlägt fehl, falls Muster gelinkt sind – **auf Windows bestätigen** |
+| M1 | 🔴 RED | Unter MSVC bleiben FB2/MOBI/TXT/Office an → HTML-Engine → `fz_lookup_hyphenator` → `hyph-all.zip` (tex-hyphen, 48 Sprachen: überwiegend MIT, aber LPPL für ca/hr/is/ru/sv/th/tr, LGPL für hy/lv/hu, **ro ohne Lizenz**), ohne Hinweis ausgeliefert. Doku behauptete `FZ_ENABLE_HYPHEN=0`. | behoben: `.cargo/config.toml` `_CL_ = /DFZ_ENABLE_HYPHEN#0`; Linkmap schlägt fehl, falls Muster gelinkt sind – bestätigt am 2026-11-12 (Linkmap: `hyphen` nicht gelinkt) |
 | M2 | 🟡 YELLOW | gumbo-parser und HarfBuzz werden gelinkt (gumbo war als „deaktiviert“ geführt); MIT-Hinweis von Microsoft für `harfbuzz/src/ms-use` fehlte. | behoben: NOTICES, `mupdf-harfbuzz-ms-use-COPYING.txt` |
 | M3 | 🟡 YELLOW | Fremdteile im MuPDF-Kern ohne Hinweis: Adobe CMaps/Glyph List (BSD-3), Unicode-Daten und Bidi-Referenzcode, UCDN (ISC), Grisu (MIT), Open Iconic (MIT), Arcfour. | behoben: `THIRD-PARTY-LICENSES/mupdf-core-NOTICES.txt`, NOTICES-Tabelle |
 | M4 | 🟡 YELLOW | `scripts/linkmap.mjs` erwartete bin2coff-Objekte als `<Datei>.obj` statt `<Datei>_<endung>.obj` und ordnete die Silbentrennung „mupdf“ zu – M1 wäre unentdeckt geblieben. | behoben |
@@ -297,17 +197,25 @@ Geprüft 2026-11-03 auf Commit `074b997`: Lizenzdateien aller npm-Pakete (240 in
 
 **Nach dem Ändern von `.cargo/config.toml`** lokal einmal `cargo clean -p mupdf-sys --release` (der Build-Script von `mupdf-sys` merkt Umgebungsänderungen nicht); im CI erzwingt der neue `prefix-key` von `rust-cache` einen frischen Build.
 
+## Nachtrag 2026-12-24 – Status und Linkmap
+
+Workflow „MuPDF-Linkmap“, Lauf 43299318582 vom 2026-11-12 (Commit `9ac6eaa`, `mupdf-sys` 0.8.0):
+
+- **Gelinkt:** FreeType, gumbo-parser, HarfBuzz, jbig2dec, lcms2, Leptonica, libjpeg, MuJS, OpenJPEG, Tesseract, zlib, URW-Schriften. Von MuJS stehen in der Map nur die Regex-Funktionen (`js_regcompx`, `js_regexec`).
+- **Nicht gelinkt:** Silbentrennung (`hyphen`), zxing-cpp.
+- **brotli, extract, zint:** Die Auswertung von `scripts/linkmap.mjs` meldet „mehrdeutig“ und entscheidet das nicht (nur gleichnamige Objektdateien). Nachprüfung von Hand an der Map desselben Laufs: Die betroffenen Objekte enthalten Symbole aus MuPDF, FreeType, Tesseract und gumbo; Symbole der drei Bibliotheken wurden nicht gefunden. Ihre Lizenztexte werden weiterhin mitgeliefert.
+
 ## Copyleft-Übersicht und Bewertung für proprietären Vertrieb (#20)
 
-Stand 2026-12-14 (Version 1.4.0 mit Dependabot-Updates), aus `package-lock.json` und `src-tauri/Cargo.lock` (Ziel `x86_64-pc-windows-msvc`). Vollständige Tabellen mit SPDX-Kennung: Anhang A (Rust, ausgeliefert), B (Rust, nur Build), C (npm ohne `dev`), D (npm-Entwicklung, nach Lizenz gezählt). Werkzeuge: `cargo about` mit Positivliste `src-tauri/about.toml`, npm-Positivliste `NPM_OK` in `scripts/licenses.mjs`; `license-checker` ist überflüssig, weil das Lockfile das Lizenzfeld jedes Pakets enthält.
+Stand 2026-12-14 (Version 1.4.0 mit Dependabot-Updates), aus `package-lock.json` und `src-tauri/Cargo.lock` (Ziel `x86_64-pc-windows-msvc`). Listen: siehe „Anhang – Listen neu erzeugen“. Werkzeuge: `cargo about` mit Positivliste `src-tauri/about.toml`, npm-Positivliste `NPM_OK` in `scripts/licenses.mjs`; `license-checker` ist überflüssig, weil das Lockfile das Lizenzfeld jedes Pakets enthält.
 
 **Starkes Copyleft (⚠️ blockiert proprietären Vertrieb)**
 
 | Komponente | Lizenz | ausgeliefert? | Problem bei proprietärem Vertrieb | Alternative |
 |---|---|---|---|---|
-| ⚠️ `mupdf` 0.8.0 (vendor), `mupdf-sys` 0.8.0 | AGPL-3.0 (Crate-Kennung) | ja, statisch gelinkt | ja: das ganze Programm müsste unter AGPL mit Quellcode weitergegeben werden | kommerzielle MuPDF-Lizenz von Artifex, oder Wechsel auf PDFium (`pdfium-render`, Apache-2.0/BSD-3; als Spike in `spikes/` erprobt) |
+| ⚠️ `mupdf` 0.8.0 (vendor), `mupdf-sys` 0.8.0 | AGPL-3.0 (Crate-Kennung) | ja, statisch gelinkt | ja: das ganze Programm müsste unter AGPL mit Quellcode weitergegeben werden | kommerzielle MuPDF-Lizenz von Artifex, oder Wechsel auf PDFium (`pdfium-render`, Apache-2.0/BSD-3; als Spike erprobt, inzwischen entfernt) |
 | ⚠️ MuPDF-C-Code, jbig2dec | AGPL-3.0-or-later | ja (in `mupdf-sys`) | ja, wie oben | in der kommerziellen MuPDF-Lizenz enthalten; PDFium bringt eigenen JBIG2-Decoder (BSD) |
-| ⚠️ extract (in `mupdf-sys`) | AGPL-3.0 | gebaut, nicht aufgerufen | ja, solange gelinkt; fällt mit MuPDF weg | – |
+| ⚠️ extract (in `mupdf-sys`) | AGPL-3.0 | gebaut; laut Map-Nachprüfung nicht gelinkt (Nachtrag 2026-12-24) | nur falls gelinkt; fällt mit MuPDF weg | – |
 | ⚠️ FreeType (in `mupdf-sys`) | FTL OR GPL-2.0-or-later, gewählt GPL | ja | nein: unter der FTL (BSD-artig mit Nennungspflicht) proprietär nutzbar | FTL wählen |
 | eigener Code `pdf-note` | AGPL-3.0-only | ja | eigene Entscheidung des Rechteinhabers | Relizenzierung durch felix-d-git (nur eigener Code) |
 
@@ -331,7 +239,7 @@ Kein GPL-/AGPL-Paket unter den npm-Abhängigkeiten, weder ausgeliefert noch in d
 
 **Ergebnis:** Für einen proprietären, kommerziellen Vertrieb ist MuPDF (samt jbig2dec und extract) der einzige Blocker. Mit kommerzieller MuPDF-Lizenz oder PDFium wären alle übrigen ausgelieferten Komponenten permissiv bzw. dateibasiert (MPL) nutzbar; die Hinweispflichten (Lizenztexte, IJG-Satz, MPL-Quellhinweis) erfüllt die bestehende Lizenzsammlung schon.
 
-**Abgleich `THIRD-PARTY-NOTICES.md` / `THIRD-PARTY-LICENSES/`:** vollständig. Rust-Crates nennt die NOTICES zusammengefasst mit Verweis auf Anhang A; die Volltexte erzeugt `scripts/licenses.mjs` (cargo-about) beim Build. npm-Bundle: alle zehn Pakete aus Anhang C mit „ja“ stehen in den NOTICES; Tailwind (CSS) und die Schriften kopiert `licenses.mjs` eigens. MuPDF-Drittbibliotheken: Texte aus `mupdf-sys/thirdparty` plus `mupdf-core-NOTICES.txt` und `mupdf-harfbuzz-ms-use-COPYING.txt`.
+**Abgleich `THIRD-PARTY-NOTICES.md` / `THIRD-PARTY-LICENSES/`:** vollständig. Rust-Crates nennt die NOTICES zusammengefasst; die Volltexte erzeugt `scripts/licenses.mjs` (cargo-about) beim Build. npm-Bundle: alle zehn gebündelten Pakete stehen in den NOTICES; Tailwind (CSS) und die Schriften kopiert `licenses.mjs` eigens. MuPDF-Drittbibliotheken: Texte aus `mupdf-sys/thirdparty` plus `mupdf-core-NOTICES.txt` und `mupdf-harfbuzz-ms-use-COPYING.txt`.
 
 ## Lizenzbedingungen in Kurzfassung und kommerzielle Nutzung (#21, #32)
 
@@ -451,308 +359,10 @@ Entfallen seit M1 (Silbentrennung abgeschaltet): LPPL-1.3, LGPL und das unlizenz
 4. **WebView2 Loader:** Ob die Einordnung als System Library (R3) trägt, bleibt eine Rechtsfrage; technisch gelöst ist nur der eigene Code (§7-Erlaubnis).
 5. **Unternehmensinterne Weitergabe:** Ab wann die Weitergabe an verbundene Unternehmen oder Dienstleister als „convey“ gilt, ist nicht eindeutig und nur juristisch zu beantworten.
 
-## Anhang – vollständige Listen
+## Anhang – Listen neu erzeugen
 
-### A. Rust-Crates (ausgeliefert, Ziel `x86_64-pc-windows-msvc`, nur normale Abhängigkeiten)
+Die handgepflegten Stichtags-Tabellen (A–D) sind gestrichen. Ausgeliefert: `licenses/rust-crates.html` und `licenses/npm-bundle.md` im Installer. Sonst:
 
-Quelle: `src-tauri/Cargo.lock` – 218 Crates ohne `pdf-note` selbst (Stand 2026-12-14, Version 1.4.0 mit Dependabot-Updates). Neu erzeugen mit `cargo tree --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -e normal --prefix none -f '{p}|{l}' | sed 's/ (\*)//; s/ (proc-macro)//' | sort -u`; gelinkt (138, Rest 80 nur Compile-Zeit) zählt dasselbe mit `-e normal,no-proc-macro -f '{p}'`. Die Tabelle ist ein Stichtags-Abzug und veraltet mit jedem Dependabot-Update; maßgeblich für eine ausgelieferte Version ist `licenses/rust-crates.html` im Installer (cargo-about; führt laut #53 nur 216 Einträge, weil `hashbrown` 0.12 und `indexmap` 1.9 über `schemars` nur zur Compile-Zeit gebraucht werden). Proc-Macro-Crates (z. B. `serde_derive`, `*-derive`, `*-macros`) laufen nur beim Kompilieren, sind aber zur Vorsicht mit aufgeführt.
-
-| Crate | Version | Lizenz (SPDX laut Cargo.toml) | Typ |
-|---|---|---|---|
-| `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Permissiv |
-| `aho-corasick` | 1.1.5 | Unlicense OR MIT | Permissiv |
-| `alloc-no-stdlib` | 3.0.0 | BSD-3-Clause | Permissiv |
-| `alloc-stdlib` | 0.3.0 | BSD-3-Clause | Permissiv |
-| `anyhow` | 1.0.104 | MIT OR Apache-2.0 | Permissiv |
-| `base64` | 0.23.1 | MIT OR Apache-2.0 | Permissiv |
-| `bit-set` | 0.11.1 | Apache-2.0 OR MIT | Permissiv |
-| `bit-vec` | 0.10.2 | Apache-2.0 OR MIT | Permissiv |
-| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | Permissiv |
-| `block-buffer` | 0.12.1 | MIT OR Apache-2.0 | Permissiv |
-| `brotli` | 9.1.1 | BSD-3-Clause AND MIT | Permissiv |
-| `brotli-decompressor` | 6.3.1 | BSD-3-Clause/MIT | Permissiv |
-| `byteorder` | 1.5.0 | Unlicense OR MIT | Permissiv |
-| `bytes` | 1.12.1 | MIT | Permissiv |
-| `camino` | 1.2.6 | MIT OR Apache-2.0 | Permissiv |
-| `cargo-platform` | 0.3.3 | MIT OR Apache-2.0 | Permissiv |
-| `cargo_metadata` | 0.23.1 | MIT | Permissiv |
-| `cfb` | 0.14.0 | MIT | Permissiv |
-| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | Permissiv |
-| `const-oid` | 0.10.3 | Apache-2.0 OR MIT | Permissiv |
-| `cookie` | 0.18.3 | MIT OR Apache-2.0 | Permissiv |
-| `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 | Permissiv |
-| `crc32fast` | 1.5.5 | MIT OR Apache-2.0 | Permissiv |
-| `crossbeam-channel` | 0.5.17 | MIT OR Apache-2.0 | Permissiv |
-| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | Permissiv |
-| `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | Permissiv |
-| `cssparser` | 0.38.0 | MPL-2.0 | Weak Copyleft |
-| `cssparser-macros` | 0.7.1 | MPL-2.0 | Weak Copyleft |
-| `ctor` | 1.0.13 | Apache-2.0 OR MIT | Permissiv |
-| `darling` | 0.24.1 | MIT | Permissiv |
-| `darling_core` | 0.24.1 | MIT | Permissiv |
-| `darling_macro` | 0.24.1 | MIT | Permissiv |
-| `deranged` | 0.5.9 | MIT OR Apache-2.0 | Permissiv |
-| `derive_more` | 2.1.1 | MIT | Permissiv |
-| `derive_more-impl` | 2.1.1 | MIT | Permissiv |
-| `digest` | 0.11.3 | MIT OR Apache-2.0 | Permissiv |
-| `dirs` | 7.0.0 | MIT OR Apache-2.0 | Permissiv |
-| `dirs-sys` | 0.5.0 | MIT OR Apache-2.0 | Permissiv |
-| `displaydoc` | 0.2.7 | MIT OR Apache-2.0 | Permissiv |
-| `dom_query` | 0.30.0 | MIT | Permissiv |
-| `dpi` | 0.1.2 | Apache-2.0 AND MIT | Permissiv |
-| `dtoa` | 1.0.11 | MIT OR Apache-2.0 | Permissiv |
-| `dtoa-short` | 0.3.5 | MPL-2.0 | Weak Copyleft |
-| `dunce` | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Permissiv |
-| `dyn-clone` | 1.0.20 | MIT OR Apache-2.0 | Permissiv |
-| `equivalent` | 1.0.3 | Apache-2.0 OR MIT | Permissiv |
-| `erased-serde` | 0.4.11 | MIT OR Apache-2.0 | Permissiv |
-| `fastrand` | 2.5.0 | Apache-2.0 OR MIT | Permissiv |
-| `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | Permissiv |
-| `flate2` | 1.1.11 | MIT OR Apache-2.0 | Permissiv |
-| `fnv` | 1.0.7 | Apache-2.0 / MIT | Permissiv |
-| `foldhash` | 0.2.0 | Zlib | Permissiv |
-| `form_urlencoded` | 1.2.2 | MIT OR Apache-2.0 | Permissiv |
-| `getrandom` | 0.3.4 | MIT OR Apache-2.0 | Permissiv |
-| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | Permissiv |
-| `glob` | 0.3.4 | MIT OR Apache-2.0 | Permissiv |
-| `hashbrown` | 0.12.3 | MIT OR Apache-2.0 | Permissiv |
-| `hashbrown` | 0.17.1 | MIT OR Apache-2.0 | Permissiv |
-| `heck` | 0.5.0 | MIT OR Apache-2.0 | Permissiv |
-| `html5ever` | 0.40.1 | MIT OR Apache-2.0 | Permissiv |
-| `http` | 1.5.0 | MIT OR Apache-2.0 | Permissiv |
-| `hybrid-array` | 0.4.15 | MIT OR Apache-2.0 | Permissiv |
-| `ico` | 0.6.0 | MIT | Permissiv |
-| `icu_collections` | 2.4.0 | Unicode-3.0 | Permissiv |
-| `icu_locale_core` | 2.4.0 | Unicode-3.0 | Permissiv |
-| `icu_normalizer` | 2.4.0 | Unicode-3.0 | Permissiv |
-| `icu_normalizer_data` | 2.4.0 | Unicode-3.0 | Permissiv |
-| `icu_properties` | 2.4.0 | Unicode-3.0 | Permissiv |
-| `icu_properties_data` | 2.4.0 | Unicode-3.0 | Permissiv |
-| `icu_provider` | 2.4.0 | Unicode-3.0 | Permissiv |
-| `ident_case` | 1.0.1 | MIT/Apache-2.0 | Permissiv |
-| `idna` | 1.1.0 | MIT OR Apache-2.0 | Permissiv |
-| `idna_adapter` | 1.2.2 | Apache-2.0 OR MIT | Permissiv |
-| `indexmap` | 1.9.3 | Apache-2.0 OR MIT | Permissiv |
-| `indexmap` | 2.14.2 | Apache-2.0 OR MIT | Permissiv |
-| `infer` | 0.22.0 | MIT | Permissiv |
-| `itoa` | 1.0.19 | MIT OR Apache-2.0 | Permissiv |
-| `json-patch` | 5.0.0 | MIT/Apache-2.0 | Permissiv |
-| `jsonptr` | 0.8.2 | MIT OR Apache-2.0 | Permissiv |
-| `keyboard-types` | 0.8.3 | MIT OR Apache-2.0 | Permissiv |
-| `libc` | 0.2.191 | MIT OR Apache-2.0 | Permissiv |
-| `litemap` | 0.8.3 | Unicode-3.0 | Permissiv |
-| `lock_api` | 0.4.14 | MIT OR Apache-2.0 | Permissiv |
-| `log` | 0.4.35 | MIT OR Apache-2.0 | Permissiv |
-| `markup5ever` | 0.40.0 | MIT OR Apache-2.0 | Permissiv |
-| `memchr` | 2.8.3 | Unlicense OR MIT | Permissiv |
-| `mime` | 0.3.18 | MIT OR Apache-2.0 | Permissiv |
-| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | Permissiv |
-| `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | Permissiv |
-| `mio` | 1.2.4 | MIT | Permissiv |
-| `muda` | 0.22.2 | Apache-2.0 OR MIT | Permissiv |
-| `mupdf` | 0.8.0 | AGPL-3.0 | Strong Copyleft |
-| `mupdf-sys` | 0.8.0 | AGPL-3.0 | Strong Copyleft |
-| `new_debug_unreachable` | 1.0.6 | MIT | Permissiv |
-| `num-conv` | 0.2.2 | MIT OR Apache-2.0 | Permissiv |
-| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | Permissiv |
-| `option-ext` | 0.2.0 | MPL-2.0 | Weak Copyleft |
-| `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | Permissiv |
-| `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | Permissiv |
-| `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | Permissiv |
-| `phf` | 0.14.0 | MIT | Permissiv |
-| `phf_generator` | 0.14.0 | MIT | Permissiv |
-| `phf_macros` | 0.14.0 | MIT | Permissiv |
-| `phf_shared` | 0.14.0 | MIT | Permissiv |
-| `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT | Permissiv |
-| `plist` | 1.10.3 | MIT | Permissiv |
-| `png` | 0.18.1 | MIT OR Apache-2.0 | Permissiv |
-| `potential_utf` | 0.1.6 | Unicode-3.0 | Permissiv |
-| `powerfmt` | 0.2.1 | MIT OR Apache-2.0 | Permissiv |
-| `precomputed-hash` | 0.1.1 | MIT | Permissiv |
-| `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | Permissiv |
-| `quick-xml` | 0.42.0 | MIT | Permissiv |
-| `quote` | 1.0.47 | MIT OR Apache-2.0 | Permissiv |
-| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | Permissiv |
-| `regex` | 1.13.1 | MIT OR Apache-2.0 | Permissiv |
-| `regex-automata` | 0.4.18 | MIT OR Apache-2.0 | Permissiv |
-| `regex-syntax` | 0.8.11 | MIT OR Apache-2.0 | Permissiv |
-| `rfd` | 0.18.0 | MIT | Permissiv |
-| `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT | Permissiv |
-| `same-file` | 1.0.6 | Unlicense/MIT | Permissiv |
-| `schemars` | 0.8.22 | MIT | Permissiv |
-| `schemars_derive` | 0.8.22 | MIT | Permissiv |
-| `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | Permissiv |
-| `selectors` | 0.41.0 | MPL-2.0 | Weak Copyleft |
-| `semver` | 1.0.28 | MIT OR Apache-2.0 | Permissiv |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | Permissiv |
-| `serde-untagged` | 0.1.9 | MIT OR Apache-2.0 | Permissiv |
-| `serde_core` | 1.0.229 | MIT OR Apache-2.0 | Permissiv |
-| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 | Permissiv |
-| `serde_derive_internals` | 0.29.1 | MIT OR Apache-2.0 | Permissiv |
-| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | Permissiv |
-| `serde_repr` | 0.1.21 | MIT OR Apache-2.0 | Permissiv |
-| `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | Permissiv |
-| `serde_with` | 3.24.0 | MIT OR Apache-2.0 | Permissiv |
-| `serde_with_macros` | 3.24.0 | MIT OR Apache-2.0 | Permissiv |
-| `serialize-to-javascript` | 0.1.2 | MIT OR Apache-2.0 | Permissiv |
-| `serialize-to-javascript-impl` | 0.1.2 | MIT OR Apache-2.0 | Permissiv |
-| `servo_arc` | 0.5.0 | MIT OR Apache-2.0 | Permissiv |
-| `sha2` | 0.11.1 | MIT OR Apache-2.0 | Permissiv |
-| `simd-adler32` | 0.3.10 | MIT | Permissiv |
-| `siphasher` | 1.0.4 | MIT OR Apache-2.0 | Permissiv |
-| `smallvec` | 1.16.5 | MIT OR Apache-2.0 | Permissiv |
-| `socket2` | 0.6.5 | MIT OR Apache-2.0 | Permissiv |
-| `softbuffer` | 0.4.8 | MIT OR Apache-2.0 | Permissiv |
-| `stable_deref_trait` | 1.2.1 | MIT OR Apache-2.0 | Permissiv |
-| `string_cache` | 0.11.0 | MIT OR Apache-2.0 | Permissiv |
-| `strsim` | 0.11.1 | MIT | Permissiv |
-| `syn` | 2.0.119 | MIT OR Apache-2.0 | Permissiv |
-| `syn` | 3.0.10 | MIT OR Apache-2.0 | Permissiv |
-| `synstructure` | 0.14.0 | MIT | Permissiv |
-| `tao` | 0.38.0 | Apache-2.0 | Permissiv |
-| `tauri` | 2.13.0 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-codegen` | 2.8.0 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-macros` | 2.8.0 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-plugin-dialog` | 2.9.0 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-plugin-fs` | 2.8.0 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-plugin-single-instance` | 2.5.5 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-runtime` | 2.13.0 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-runtime-wry` | 2.13.0 | Apache-2.0 OR MIT | Permissiv |
-| `tauri-utils` | 2.11.0 | Apache-2.0 OR MIT | Permissiv |
-| `tendril` | 0.5.1 | MIT OR Apache-2.0 | Permissiv |
-| `thiserror` | 2.0.21 | MIT OR Apache-2.0 | Permissiv |
-| `thiserror-impl` | 2.0.21 | MIT OR Apache-2.0 | Permissiv |
-| `time` | 0.3.55 | MIT OR Apache-2.0 | Permissiv |
-| `time-core` | 0.1.9 | MIT OR Apache-2.0 | Permissiv |
-| `time-macros` | 0.2.32 | MIT OR Apache-2.0 | Permissiv |
-| `tinystr` | 0.8.5 | Unicode-3.0 | Permissiv |
-| `tokio` | 1.54.1 | MIT | Permissiv |
-| `toml` | 1.2.1+spec-1.1.0 | MIT OR Apache-2.0 | Permissiv |
-| `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | Permissiv |
-| `toml_parser` | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | Permissiv |
-| `toml_writer` | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | Permissiv |
-| `tracing` | 0.1.44 | MIT | Permissiv |
-| `tracing-attributes` | 0.1.31 | MIT | Permissiv |
-| `tracing-core` | 0.1.36 | MIT | Permissiv |
-| `typeid` | 1.0.3 | MIT OR Apache-2.0 | Permissiv |
-| `typenum` | 1.20.1 | MIT OR Apache-2.0 | Permissiv |
-| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Permissiv |
-| `unicode-segmentation` | 1.13.3 | MIT OR Apache-2.0 | Permissiv |
-| `url` | 2.5.8 | MIT OR Apache-2.0 | Permissiv |
-| `urlpattern` | 0.6.0 | MIT | Permissiv |
-| `utf8_iter` | 1.1.0 | Apache-2.0 OR MIT | Permissiv |
-| `utf_types` | 1.0.0 | Apache-2.0 OR MIT | Permissiv |
-| `uuid` | 1.29.2 | Apache-2.0 OR MIT | Permissiv |
-| `walkdir` | 2.5.0 | Unlicense/MIT | Permissiv |
-| `web-time` | 1.1.0 | MIT OR Apache-2.0 | Permissiv |
-| `web_atoms` | 0.3.0 | MIT OR Apache-2.0 | Permissiv |
-| `webview2-com` | 0.39.1 | MIT | Permissiv |
-| `webview2-com-macros` | 0.8.1 | MIT | Permissiv |
-| `webview2-com-sys` | 0.39.1 | MIT | Permissiv |
-| `winapi-util` | 0.1.11 | Unlicense OR MIT | Permissiv |
-| `window-vibrancy` | 0.8.1 | Apache-2.0 OR MIT | Permissiv |
-| `windows` | 0.62.2 | MIT OR Apache-2.0 | Permissiv |
-| `windows-collections` | 0.3.2 | MIT OR Apache-2.0 | Permissiv |
-| `windows-core` | 0.62.2 | MIT OR Apache-2.0 | Permissiv |
-| `windows-future` | 0.3.2 | MIT OR Apache-2.0 | Permissiv |
-| `windows-implement` | 0.60.2 | MIT OR Apache-2.0 | Permissiv |
-| `windows-interface` | 0.59.3 | MIT OR Apache-2.0 | Permissiv |
-| `windows-link` | 0.2.1 | MIT OR Apache-2.0 | Permissiv |
-| `windows-numerics` | 0.3.1 | MIT OR Apache-2.0 | Permissiv |
-| `windows-result` | 0.4.1 | MIT OR Apache-2.0 | Permissiv |
-| `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | Permissiv |
-| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | Permissiv |
-| `windows-threading` | 0.2.1 | MIT OR Apache-2.0 | Permissiv |
-| `windows-version` | 0.1.7 | MIT OR Apache-2.0 | Permissiv |
-| `winnow` | 1.0.5 | MIT | Permissiv |
-| `writeable` | 0.6.4 | Unicode-3.0 | Permissiv |
-| `wry` | 0.58.2 | Apache-2.0 OR MIT | Permissiv |
-| `yoke` | 0.8.4 | Unicode-3.0 | Permissiv |
-| `yoke-derive` | 0.8.4 | Unicode-3.0 | Permissiv |
-| `zerocopy` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | Permissiv |
-| `zerocopy-derive` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | Permissiv |
-| `zerofrom` | 0.1.8 | Unicode-3.0 | Permissiv |
-| `zerofrom-derive` | 0.1.8 | Unicode-3.0 | Permissiv |
-| `zerotrie` | 0.2.5 | Unicode-3.0 | Permissiv |
-| `zerovec` | 0.11.9 | Unicode-3.0 | Permissiv |
-| `zerovec-derive` | 0.11.7 | Unicode-3.0 | Permissiv |
-| `zmij` | 1.0.23 | MIT | Permissiv |
-
-### B. Rust-Build-Abhängigkeiten (nur Build, nicht in der Binary) – 27 Crates
-
-Neu erzeugen: wie Anhang A mit `-e normal,build`, davon die Crates aus Anhang A abziehen (`comm -13`). `vswhom`, `vswhom-sys`, `winreg` (über `embed-resource`) fehlten in früheren Ständen dieser Liste.
-
-| Crate | Version | Lizenz |
-|---|---|---|
-| `autocfg` | 1.5.1 | Apache-2.0 OR MIT |
-| `bindgen` | 0.72.1 | BSD-3-Clause |
-| `cargo_toml` | 1.0.1 | Apache-2.0 OR MIT |
-| `cc` | 1.11.1 | MIT OR Apache-2.0 |
-| `cexpr` | 0.6.0 | Apache-2.0/MIT |
-| `clang-sys` | 1.9.1 | Apache-2.0 |
-| `either` | 1.19.0 | MIT OR Apache-2.0 |
-| `embed-resource` | 3.0.12 | MIT |
-| `find-msvc-tools` | 0.1.15 | MIT OR Apache-2.0 |
-| `itertools` | 0.13.0 | MIT OR Apache-2.0 |
-| `libloading` | 0.8.9 | ISC |
-| `minimal-lexical` | 0.2.1 | MIT/Apache-2.0 |
-| `nom` | 7.1.3 | MIT |
-| `phf_codegen` | 0.14.0 | MIT |
-| `pkg-config` | 0.3.34 | MIT OR Apache-2.0 |
-| `rustc_version` | 0.4.1 | MIT OR Apache-2.0 |
-| `shlex` | 1.3.0 | MIT OR Apache-2.0 |
-| `shlex` | 2.0.1 | MIT OR Apache-2.0 |
-| `static_vcruntime` | 3.0.0 | MIT OR Apache-2.0 OR Zlib |
-| `string_cache_codegen` | 0.11.2 | MIT OR Apache-2.0 |
-| `tauri-build` | 2.8.0 | Apache-2.0 OR MIT |
-| `tauri-plugin` | 2.8.0 | Apache-2.0 OR MIT |
-| `tauri-winres` | 0.3.7 | MIT |
-| `version_check` | 0.9.5 | MIT/Apache-2.0 |
-| `vswhom` | 0.1.0 | MIT |
-| `vswhom-sys` | 0.1.3 | MIT |
-| `winreg` | 0.56.0 | MIT |
-
-### C. npm-Pakete mit `dev: false` im Lockfile
-
-Stand 2026-12-14; exakte Versionen der gebündelten Pakete eines Builds: `licenses/npm-bundle.md` im Installer.
-
-| Paket | Version | Lizenz | im `dist`-Bundle? |
-|---|---|---|---|
-| `@fontsource-variable/manrope` | 5.3.1 | OFL-1.1 | ja |
-| `@fontsource/ibm-plex-mono` | 5.3.1 | OFL-1.1 | ja |
-| `@tauri-apps/api` | 2.13.0 | Apache-2.0 OR MIT | ja |
-| `@tauri-apps/plugin-dialog` | 2.9.0 | MIT OR Apache-2.0 | ja |
-| `@types/react` | 19.3.3 | MIT | nein (nur Typen) |
-| `@xmldom/xmldom` | 0.9.12 | MIT | nein |
-| `commander` | 13.1.0 | MIT | nein |
-| `csstype` | 3.2.3 | MIT | nein (nur Typen) |
-| `esm` | 3.2.25 | MIT | nein |
-| `lucide-react` | 1.88.0 | ISC | ja |
-| `mathjax-full` | 3.2.2 | Apache-2.0 | ja |
-| `mhchemparser` | 4.2.1 | Apache-2.0 | nein |
-| `mj-context-menu` | 0.6.1 | Apache-2.0 | nein |
-| `react-dom` | 19.3.1 | MIT | ja |
-| `react` | 19.3.1 | MIT | ja |
-| `scheduler` | 0.28.0 | MIT | ja |
-| `speech-rule-engine` | 4.1.5 | Apache-2.0 | nein |
-| `wicked-good-xpath` | 1.3.0 | MIT | nein |
-| `zod` | 4.6.7 | MIT | ja |
-
-### D. npm-Entwicklungsabhängigkeiten (nicht ausgeliefert) – 284 Einträge
-
-Stand 2026-12-14 (Version 1.4.0 mit Dependabot-Updates). Zahlen ändern sich mit jedem Dependabot-Update; neu erzeugen mit
-`node -e 'const e=Object.entries(require("./package-lock.json").packages).filter(([k,v])=>k&&v.dev),c={};for(const[,v]of e)c[v.license]=(c[v.license]||0)+1;console.log(e.length,c)'`.
-Lizenz-Schranke für neue Lizenzen: `NPM_OK` in `scripts/licenses.mjs`.
-
-| Lizenz | Anzahl |
-|---|---|
-| MIT | 193 |
-| Apache-2.0 | 39 |
-| Apache-2.0 OR MIT | 12 |
-| ISC | 12 |
-| MPL-2.0 | 12 |
-| BSD-2-Clause | 8 |
-| BSD-3-Clause | 3 |
-| BlueOak-1.0.0 | 3 |
-| CC-BY-4.0 | 1 |
-| 0BSD | 1 |
+- A, Rust-Crates ausgeliefert: `cargo tree --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -e normal --prefix none -f '{p}|{l}' | sed 's/ (\*)//; s/ (proc-macro)//' | sort -u`
+- B, reine Build-Abhängigkeiten: dasselbe mit `-e build`
+- C/D, npm: `node -e 'const e=Object.entries(require("./package-lock.json").packages).filter(([k,v])=>k&&v.dev),c={};for(const[,v]of e)c[v.license]=(c[v.license]||0)+1;console.log(e.length,c)'` (`v.dev` negieren für ausgelieferte)

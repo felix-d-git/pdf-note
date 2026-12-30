@@ -19,6 +19,21 @@ pub struct Field {
     pub options: Vec<[String; 2]>,
     pub readonly: bool,
     pub multiline: bool,
+    /// Schriftgröße in pt aus `/DA`; 0 = automatisch
+    pub size: f32,
+}
+
+/// Schriftgröße aus `… /Helv 12 Tf …` (Feld, sonst Formular-Vorgabe).
+fn font_size(doc: &PdfDocument, o: &PdfObject) -> Result<f32, Error> {
+    let da = match o.get_dict_inheritable("DA")? {
+        Some(d) => Some(d),
+        None => doc.catalog()?.get_dict("AcroForm")?.map(|a| a.get_dict("DA")).transpose()?.flatten(),
+    };
+    let Some(da) = da else { return Ok(0.0) };
+    let da = da.as_string()?;
+    let t: Vec<&str> = da.split_whitespace().collect();
+    let size = t.windows(2).rev().find(|w| w[1] == "Tf").and_then(|w| w[0].parse().ok());
+    Ok(size.filter(|s: &f32| s.is_finite() && *s > 0.0).unwrap_or(0.0))
 }
 
 fn kind(w: &PdfWidget) -> Result<Option<&'static str>, Error> {
@@ -28,7 +43,8 @@ fn kind(w: &PdfWidget) -> Result<Option<&'static str>, Error> {
         WidgetType::RadioButton => Some("radio"),
         WidgetType::Combobox => Some("combo"),
         WidgetType::Listbox => Some("list"),
-        _ => None, // Schaltflächen, Signaturen: nicht ausfüllbar
+        WidgetType::Signature => Some("sig"), // nur Hinweis im Frontend, nicht ausfüllbar
+        _ => None, // Schaltflächen: nicht ausfüllbar
     })
 }
 
@@ -81,6 +97,7 @@ pub fn fields(doc: &PdfDocument, index: i32) -> Result<Vec<Field>, String> {
                 options: if matches!(kind, "combo" | "list") { options(&o)? } else { Vec::new() },
                 readonly: w.is_readonly()?,
                 multiline: flags.contains(mupdf::pdf::FieldFlags::MULTILINE),
+                size: font_size(doc, &o)?,
             });
         }
         Ok(out)
@@ -92,21 +109,41 @@ pub fn fields(doc: &PdfDocument, index: i32) -> Result<Vec<Field>, String> {
 pub fn set(doc: &mut PdfDocument, page: i32, xref: i32, value: &str) -> Result<(), String> {
     let err = |e: Error| e.to_string();
     let p = doc.load_pdf_page(page).map_err(err)?;
-    let mut w = p.load_widget(xref).map_err(err)?.ok_or("Feld nicht gefunden")?;
+    let mut w = p.load_widget(xref).map_err(err)?.ok_or("FELD_NICHT_GEFUNDEN")?;
     if w.is_readonly().map_err(err)? {
-        return Err("Feld ist schreibgeschützt".into());
+        return Err("FELD_SCHREIBGESCHUETZT".into());
     }
     if !w.set_value(doc, value, true).map_err(err)? {
-        return Err("Wert abgelehnt".into());
+        return Err("WERT_ABGELEHNT".into());
     }
     w.update().map_err(err)?;
+    sync_group(&w.annotation().object(), value).map_err(err)
+}
+
+/// MuPDF stellt bei Radiogruppen nur den angeklickten Knopf um: `/AS` der Geschwister nachziehen.
+fn sync_group(widget: &PdfObject, value: &str) -> Result<(), Error> {
+    // eigener Name = eigenes Feld: die Geschwister unter „Parent" sind dann andere Felder („a.b", „a.c")
+    if widget.get_dict("T")?.is_some() {
+        return Ok(());
+    }
+    let Some(group) = widget.get_dict("Parent")? else { return Ok(()) };
+    let Some(kids) = group.get_dict("Kids")? else { return Ok(()) };
+    for i in 0..kids.len()? as i32 {
+        let Some(mut kid) = kids.get_array(i)? else { continue };
+        if kid.get_dict("AS")?.is_none() {
+            continue; // nur Knöpfe haben einen Zustand
+        }
+        let Some(states) = kid.get_dict("AP")?.map(|ap| ap.get_dict("N")).transpose()?.flatten() else { continue };
+        let on = states.get_dict(value)?.is_some();
+        kid.dict_put("AS", PdfObject::new_name(if on { value } else { "Off" })?)?;
+    }
     Ok(())
 }
 
-/// Neues Feld vom Frontend.
-#[derive(Deserialize, Debug, Clone)]
+/// Neues Feld vom Frontend bzw. Vorschlag aus `detect`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct NewField {
-    /// text | check | combo
+    /// text | multiline (mehrzeiliges Textfeld) | check | combo
     pub kind: String,
     pub name: String,
     pub rect: [f32; 4],
@@ -116,7 +153,7 @@ pub struct NewField {
 
 /// Alle Feldnamen des Dokuments (voll qualifiziert) – Namen müssen eindeutig sein,
 /// sonst teilen sich zwei Felder einen Wert.
-fn all_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
+pub(crate) fn all_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
     let mut out = Vec::new();
     for i in 0..doc.page_count()? {
         for w in doc.load_pdf_page(i)?.widgets() {
@@ -126,24 +163,33 @@ fn all_names(doc: &PdfDocument) -> Result<Vec<String>, Error> {
     Ok(out)
 }
 
+/// Eintrag `key` in `dict`, bei Bedarf mit `new` angelegt. Zurückgelesen, weil `clone` direkte Objekte
+/// tief kopiert – Änderungen an einer Kopie gingen verloren.
+pub(crate) fn entry(dict: &mut PdfObject, key: &str, new: PdfObject) -> Result<PdfObject, Error> {
+    if dict.get_dict(key)?.is_none() {
+        dict.dict_put(key, new)?;
+    }
+    dict.get_dict(key)?.ok_or(Error::UnexpectedNullPtr)
+}
+
+/// `/AcroForm` und `/Fields`, bei Bedarf angelegt.
+pub(crate) fn acroform(doc: &mut PdfDocument) -> Result<(PdfObject, PdfObject), Error> {
+    let mut form = match doc.catalog()?.get_dict("AcroForm")? {
+        Some(a) => a,
+        None => {
+            let a = doc.add_object(&doc.new_dict()?)?;
+            doc.catalog()?.dict_put("AcroForm", a.clone())?; // Verweis: Kopie zeigt auf dasselbe Objekt
+            a
+        }
+    };
+    let fields = entry(&mut form, "Fields", doc.new_array()?)?;
+    Ok((form, fields))
+}
+
 /// Standardschrift fürs Formular (`/DR /Font /<key>`), falls noch nicht da.
 fn ensure_font(doc: &mut PdfDocument, form: &mut PdfObject, key: &str, base: &str) -> Result<(), Error> {
-    let mut dr = match form.get_dict("DR")? {
-        Some(d) => d,
-        None => {
-            let d = doc.new_dict()?;
-            form.dict_put("DR", d.clone())?;
-            d
-        }
-    };
-    let mut fonts = match dr.get_dict("Font")? {
-        Some(f) => f,
-        None => {
-            let d = doc.new_dict()?;
-            dr.dict_put("Font", d.clone())?;
-            d
-        }
-    };
+    let mut dr = entry(form, "DR", doc.new_dict()?)?;
+    let mut fonts = entry(&mut dr, "Font", doc.new_dict()?)?;
     if fonts.get_dict(key)?.is_none() {
         let mut f = doc.new_dict()?;
         f.dict_put("Type", PdfObject::new_name("Font")?)?;
@@ -160,10 +206,10 @@ fn ensure_font(doc: &mut PdfDocument, form: &mut PdfObject, key: &str, base: &st
 
 /// Feld muss auf der Seite liegen und mindestens 4 pt groß sein.
 fn check_rect(doc: &PdfDocument, page: i32, [x0, y0, x1, y1]: [f32; 4]) -> Result<(), String> {
-    let size = *crate::pdf::page_sizes(doc).map_err(|e| e.to_string())?.get(page as usize).ok_or("ungültige Seite")?;
+    let size = *crate::pdf::page_sizes(doc).map_err(|e| e.to_string())?.get(page as usize).ok_or("UNGUELTIGE_SEITE")?;
     let ok = [x0, y0, x1, y1].iter().all(|v| v.is_finite()) && x1 - x0 >= 4.0 && y1 - y0 >= 4.0
         && x0 >= -1.0 && y0 >= -1.0 && x1 <= size[0] + 1.0 && y1 <= size[1] + 1.0;
-    if ok { Ok(()) } else { Err("Feld liegt nicht auf der Seite oder ist zu klein".into()) }
+    if ok { Ok(()) } else { Err("FELD_AUSSERHALB".into()) }
 }
 
 /// Feld verschieben/skalieren (`rect` in App-Koordinaten); Erscheinungsbild wird neu erzeugt.
@@ -171,9 +217,9 @@ pub fn place(doc: &mut PdfDocument, page: i32, xref: i32, rect: [f32; 4]) -> Res
     check_rect(doc, page, rect)?;
     let err = |e: Error| e.to_string();
     let mut p = doc.load_pdf_page(page).map_err(err)?;
-    let w = p.load_widget(xref).map_err(err)?.ok_or("Feld nicht gefunden")?;
+    let w = p.load_widget(xref).map_err(err)?.ok_or("FELD_NICHT_GEFUNDEN")?;
     if w.is_readonly().map_err(err)? {
-        return Err("Feld ist schreibgeschützt".into());
+        return Err("FELD_SCHREIBGESCHUETZT".into());
     }
     let mut a = w.into_annotation();
     let [x0, y0, x1, y1] = rect;
@@ -186,38 +232,26 @@ pub fn place(doc: &mut PdfDocument, page: i32, xref: i32, rect: [f32; 4]) -> Res
 pub fn create(doc: &mut PdfDocument, page: i32, f: &NewField) -> Result<(), String> {
     let name = f.name.trim();
     if name.is_empty() || name.contains('.') {
-        return Err("Feldname fehlt oder enthält einen Punkt".into());
+        return Err("FELDNAME_UNGUELTIG".into());
     }
     let [x0, y0, x1, y1] = f.rect;
     check_rect(doc, page, f.rect)?;
     let options: Vec<&str> = f.options.iter().map(|o| o.trim()).filter(|o| !o.is_empty()).collect();
+    // feste Größe wie beim Tippen im Frontend: „automatisch" (0) gerät in hohen Feldern riesig
+    let text_da = format!("/Helv {:.1} Tf 0 g", ((y1 - y0) * 0.7).min(12.0));
     let (ft, ff, da) = match f.kind.as_str() {
-        "text" => ("Tx", 0, "/Helv 0 Tf 0 g"),
+        "text" => ("Tx", 0, text_da.as_str()),
+        "multiline" => ("Tx", 1 << 12, text_da.as_str()),
         "check" => ("Btn", 0, "/ZaDb 0 Tf 0 g"),
-        "combo" if !options.is_empty() => ("Ch", 1 << 17, "/Helv 0 Tf 0 g"),
-        "combo" => return Err("Auswahlliste braucht mindestens eine Option".into()),
-        _ => return Err("unbekannte Feldart".into()),
+        "combo" if !options.is_empty() => ("Ch", 1 << 17, text_da.as_str()),
+        "combo" => return Err("AUSWAHL_OHNE_OPTION".into()),
+        _ => return Err("FELDART_UNBEKANNT".into()),
     };
     let mut run = || -> Result<Result<(), String>, Error> {
         if all_names(doc)?.iter().any(|n| n == name) {
-            return Ok(Err(format!("Feldname „{name}\" ist schon vergeben")));
+            return Ok(Err(format!("FELDNAME_VERGEBEN: {name}")));
         }
-        let mut form = match doc.catalog()?.get_dict("AcroForm")? {
-            Some(a) => a,
-            None => {
-                let a = doc.add_object(&doc.new_dict()?)?;
-                doc.catalog()?.dict_put("AcroForm", a.clone())?;
-                a
-            }
-        };
-        let mut fields = match form.get_dict("Fields")? {
-            Some(f) => f,
-            None => {
-                let f = doc.new_array()?;
-                form.dict_put("Fields", f.clone())?;
-                f
-            }
-        };
+        let (mut form, mut fields) = acroform(doc)?;
         ensure_font(doc, &mut form, "Helv", "Helvetica")?;
         ensure_font(doc, &mut form, "ZaDb", "ZapfDingbats")?;
         if form.get_dict("DA")?.is_none() {
@@ -289,7 +323,7 @@ fn drop_ref(arr: &mut PdfObject, num: i32) -> Result<(), Error> {
 pub fn delete(doc: &mut PdfDocument, page: i32, xref: i32) -> Result<(), String> {
     let run = || -> Result<Result<(), String>, Error> {
         let mut p = doc.load_pdf_page(page)?;
-        let Some(w) = p.load_widget(xref)? else { return Ok(Err("Feld nicht gefunden".into())) };
+        let Some(w) = p.load_widget(xref)? else { return Ok(Err("FELD_NICHT_GEFUNDEN".into())) };
         let parent = w.annotation().object().get_dict("Parent")?;
         let mut owner = parent.as_ref().and_then(|x| x.resolve().ok().flatten()).or(parent.clone());
         let mut lists = Vec::new();
@@ -362,6 +396,33 @@ mod tests {
         assert_eq!(fs.iter().find(|f| f.kind == "list").unwrap().value, "b");
     }
 
+    /// Kästchen „a.b" und „a.c" teilen nur den Namensanfang, nicht den Zustand.
+    #[test]
+    fn nachbarkaestchen_bleiben() {
+        let kid = |t: &str, x: i32| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /T ({t}) /Parent 4 0 R /Rect [{x} 170 {} 180] /V /Yes /AS /Yes \
+                 /AP << /N << /Yes 9 0 R /Off 9 0 R >> >> >> endobj\n",
+                x + 10
+            )
+        };
+        let pdf = format!(
+            "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R] >> endobj\n\
+             4 0 obj << /T (a) /Kids [5 0 R 6 0 R] >> endobj\n5 0 obj {}6 0 obj {}\
+             9 0 obj << /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >> stream\n\nendstream endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n",
+            kid("b", 10),
+            kid("c", 30)
+        );
+        let mut doc = PdfDocument::from_bytes(pdf.as_bytes()).unwrap();
+        set(&mut doc, 0, 5, "Off").unwrap();
+        let state = |x: i32| doc.load_pdf_page(0).unwrap().load_widget(x).unwrap().unwrap().annotation().object().get_dict("AS").unwrap().unwrap();
+        assert_eq!(state(5).as_name().unwrap(), "Off".as_bytes());
+        assert_eq!(state(6).as_name().unwrap(), "Yes".as_bytes());
+    }
+
     #[test]
     fn feld_loeschen() {
         let mut doc = sample();
@@ -395,6 +456,16 @@ mod tests {
         let doc = PdfDocument::from_bytes(&crate::pdf::to_bytes(&doc).unwrap()).unwrap();
         let r = fields(&doc, 0).unwrap().into_iter().find(|f| f.name == "T").unwrap().rect;
         assert!(r.iter().zip([30.0, 100.0, 150.0, 130.0]).all(|(a, b)| (a - b).abs() < 0.01), "{r:?}");
+    }
+
+    #[test]
+    fn erstes_feld_steht_im_formular() {
+        let mut doc = PdfDocument::new();
+        doc.new_page(mupdf::Size::A4).unwrap();
+        create(&mut doc, 0, &NewField { kind: "text".into(), name: "T".into(), rect: [20.0, 20.0, 90.0, 40.0], options: vec![] }).unwrap();
+        let form = doc.catalog().unwrap().get_dict("AcroForm").unwrap().unwrap();
+        assert_eq!(form.get_dict("Fields").unwrap().unwrap().len().unwrap(), 1);
+        assert!(form.get_dict("DR").unwrap().unwrap().get_dict("Font").unwrap().unwrap().get_dict("Helv").unwrap().is_some());
     }
 
     #[test]

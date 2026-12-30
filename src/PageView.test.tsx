@@ -4,7 +4,8 @@ import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { box, curve, DEFAULT_PRESET, makeSpace, PARA0, savedWidth, SHAPE_OPTS, type Item, type Layer, type Preset, type ShapeOpts } from "./ink";
-import { dragRect, PageView, type NewField, type OrigEdit, type ParaMove } from "./PageView";
+import { T } from "./i18n";
+import { autoFontSize, dragRect, PageView, snapGap, type NewField, type OrigEdit, type ParaMove } from "./PageView";
 import { DEFAULT_SETTINGS, type Settings, type Tool } from "./settings";
 
 const FELD = { xref: 9, kind: "check", name: "H", rect: [20, 60, 32, 72], value: "Off", on: "Yes", options: [], readonly: false, multiline: false };
@@ -55,7 +56,7 @@ const removed: number[][] = [];
 const cuts: Map<number, Item[]>[] = [];
 
 /** `pen` = Werkzeug des Stifts (Automatik), sonst gilt `start` für alle Geräte */
-function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS }: { start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
+function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEFAULT_PRESET, settings = DEFAULT_SETTINGS, locked, opts = SHAPE_OPTS, formEdit, version = 0, onLost, onNotice }: { formEdit?: boolean; onNotice?: (m: string) => void; version?: number; onLost?: (t: string) => void; start: Tool; pen?: Tool; layer?: Layer; init?: Item[]; sel?: number[]; preset?: Preset; settings?: Settings; locked?: (l: Layer) => boolean; opts?: ShapeOpts }) {
   const [items, setItems] = useState<Item[]>(init);
   const [layer, setLayer] = useState<Layer>(layer0);
   const [tool, st] = useState(start);
@@ -63,14 +64,14 @@ function Page({ start, pen, layer: layer0 = 3, init = [], sel = [], preset = DEF
   useEffect(() => void Object.assign(ui, { added: items, setTool: st, setLayer, selected, layer }), [items, selected, layer]);
   return (
     <PageView
-      doc={1} index={0} size={[600, 800]} zoom={1} version={0} items={items} selected={selected} tool={tool} penTool={pen ?? tool} typers={new Map()}
+      doc={1} index={0} size={[600, 800]} zoom={1} version={version} onLost={onLost} onNotice={onNotice} items={items} selected={selected} tool={tool} penTool={pen ?? tool} typers={new Map()}
       preset={preset} marker={DEFAULT_PRESET} textSize={14} settings={settings}
       onAdd={(it, raw) => (lastAdd.push(it), raws.push(raw), setItems((xs) => [...xs, it]))}
       onShape={(it) => (shapes.push(it), setItems((xs) => [...xs, it]), setSel([it.id]))} onRemove={(ids) => void removed.push(ids)}
       onCut={(parts) => (cuts.push(parts), setItems((xs) => xs.flatMap((x) => parts.get(x.id) ?? [x])))}
       onReplace={(next) => (replaces++, setItems((xs) => xs.map((x) => next.find((n) => n.id === x.id) ?? x)))} onSelect={(_, ids) => setSel(ids)}
       onCrop={(id, f) => void crops.push([id, f])}
-      onOrig={(edits, _n, paras) => void origs.push([edits, paras])} onText={() => {}} onField={() => {}} onNewField={(nf) => void newFields.push(nf)} hits={[]} linking={false}
+      onOrig={(edits, _n, paras) => void origs.push([edits, paras])} onText={() => {}} onField={() => {}} formEdit={formEdit} onNewField={(nf) => void newFields.push(nf)} hits={[]} linking={false}
       onLinkFrom={() => {}} onLinkTo={() => {}} onJump={() => {}} onOpenUrl={(u) => void opened.push(u)} onUnlink={() => {}} onDeleteField={(x) => void deleted.push(x)} onPlaceField={(x, r) => void placed.push([x, r])}
       onCmd={() => {}} onRedact={(r) => void redacts.push(r)} onSign={(k, x, y) => void signs.push([k, x, y])} onSpace={(y, dy) => {
         spaces.push([y, dy]);
@@ -109,7 +110,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const mount = (tool: Tool, layer?: Layer, init?: Item[], more: { pen?: Tool; sel?: number[]; preset?: Preset; settings?: Settings; opts?: ShapeOpts } = {}) => {
+const mount = (tool: Tool, layer?: Layer, init?: Item[], more: { pen?: Tool; sel?: number[]; preset?: Preset; settings?: Settings; opts?: ShapeOpts; formEdit?: boolean } = {}) => {
   root = createRoot(host);
   act(() => root.render(<Page start={tool} layer={layer} init={init} {...more} />));
   return host.querySelector("[data-page]") as HTMLDivElement;
@@ -396,7 +397,7 @@ test("gesperrte Ebene: Auswahl und Radierer greifen nicht, Marker darüber (Eben
 });
 
 test("selbst angelegte Checkbox lässt sich löschen: Entf auf dem Feld und Mini-Leiste", async () => {
-  mount("form");
+  mount("form", undefined, undefined, { formEdit: true });
   await act(async () => {});
   const box = host.querySelector<HTMLInputElement>("input[data-field]");
   expect(box).not.toBeNull();
@@ -418,10 +419,10 @@ test("selbst angelegte Checkbox lässt sich löschen: Entf auf dem Feld und Mini
   expect(host.querySelector("[role=menu]")).toBeNull();
 });
 
-test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), Klick legt Feld in Standardgröße an", async () => {
+test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), neues Feld nur durch Aufziehen", async () => {
   expect(dragRect([20, 60, 32, 72], "w", 30, 0, [600, 800])).toEqual([26, 60, 32, 72]);
   expect(dragRect([20, 60, 32, 72], "move", -50, 1000, [600, 800])).toEqual([0, 788, 12, 800]);
-  const page = mount("form");
+  const page = mount("form", undefined, undefined, { formEdit: true });
   await act(async () => {});
   const box = host.querySelector<HTMLInputElement>("input[data-field]");
   act(() => box?.focus());
@@ -436,14 +437,48 @@ test("Formularfeld: Griffe ändern Größe/Lage (in der Seite, Mindestgröße), 
   expect(placed).toEqual([[9, [20, 60, 52, 82]], [9, [30, 70, 42, 82]]]);
   act(() => box?.blur());
   expect(host.querySelector("[data-fgrip]")).toBeNull();
-  // Klick ohne Ziehen → Checkbox 5 × 5 mm
+  // Klick ohne Ziehen legt nichts an
   fire(page, "pointerdown", 100, 100);
   fire(page, "pointerup", 100, 100, 0);
+  expect(host.querySelector("form")).toBeNull();
+  fire(page, "pointerdown", 100, 100);
+  fire(page, "pointermove", 140, 120);
+  fire(page, "pointerup", 140, 120, 0);
   const form = host.querySelector("form") as HTMLFormElement;
-  (form.querySelector("[name=kind]") as HTMLSelectElement).value = "check";
-  (form.querySelector("[name=name]") as HTMLInputElement).value = "K";
+  // Optionen-Feld nur beim Auswahltyp
+  // Programm-Kürzel (Strg+S, Strg+W …) wirken auch bei offenem Fenster, andere Kürzel bleiben darin
+  const seen: string[] = [];
+  const on = (e: KeyboardEvent) => void seen.push(e.key);
+  window.addEventListener("keydown", on);
+  for (const key of ["z", "s", "w"]) act(() => void form.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
+  window.removeEventListener("keydown", on);
+  expect(seen).toEqual(["s", "w"]);
+  const kind = form.querySelector("[name=kind]") as HTMLSelectElement;
+  const pickKind = (v: string) => act(() => {
+    kind.value = v;
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(form.querySelector("[name=options]")).toBeNull();
+  pickKind("combo");
+  expect(form.querySelector("[name=options]")).not.toBeNull();
+  pickKind("check");
+  expect(form.querySelector("[name=options]")).toBeNull();
+  // ungültiger oder vergebener Name: Popover bleibt offen, nichts wird angelegt
+  const name = form.querySelector("[name=name]") as HTMLInputElement;
+  const type = (v: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(name, v);
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  for (const bad of ["Größe.neu", "   ", FELD.name]) {
+    type(bad);
+    expect(name.validationMessage, bad).not.toBe("");
+    act(() => form.requestSubmit());
+  }
+  expect(host.querySelector("form")).toBe(form);
+  expect(newFields).toEqual([]);
+  type("K");
   act(() => form.requestSubmit());
-  expect(newFields.map((f) => f.rect.map((v) => Math.round(v * 10) / 10))).toEqual([[100, 100, 114.2, 114.2]]);
+  expect(newFields.map((f) => f.rect.map((v) => Math.round(v * 10) / 10))).toEqual([[100, 100, 140, 120]]);
 });
 
 test("Links: einfacher Klick öffnet nichts, Strg+Klick meldet die Adresse (Annotation und Textfeld)", async () => {
@@ -850,4 +885,159 @@ test("Stift-Radierer löscht nur Striche, nie Textfeld oder Formen; Maus-Radiere
   fire(mouse, "pointermove", 200, 120);
   fire(mouse, "pointerup", 200, 120, 0);
   expect(removed.map((r) => [...r].sort())).toEqual([[1, 2]]);
+});
+
+test("#85 Programm-Kürzel (Strg+S, Strg+W …) wirken auch im Textfeld, andere bleiben im Feld", () => {
+  const page = mount("lasso");
+  fire(page, "pointerdown", 100, 100);
+  fire(page, "pointerup", 100, 100, 0);
+  const ta = host.querySelector("textarea") as HTMLTextAreaElement;
+  const seen: string[] = [];
+  const on = (e: KeyboardEvent) => void seen.push(e.key);
+  window.addEventListener("keydown", on);
+  for (const key of ["z", "s", "w"]) act(() => void ta.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true })));
+  window.removeEventListener("keydown", on);
+  expect(seen).toEqual(["s", "w"]);
+});
+
+test("#85 Absatz-Editor, den ein neuer Seitenstand schließt, gibt den getippten Text zurück", async () => {
+  const para = { bbox: [50, 100, 250, 130], text: "alt", font: "Helvetica", size: 12, color: [0, 0, 0] };
+  backend.reply = (c) => Promise.resolve(c === "text_paragraphs" ? [para] : c === "text_chars" ? [{ text: "alt", boxes: [[50, 100, 250, 130]] }] : []);
+  const lost: string[] = [];
+  root = createRoot(host);
+  const render = (version: number) => act(() => root.render(<Page start="lasso" layer={1} version={version} onLost={(t) => void lost.push(t)} />));
+  render(0);
+  await tick();
+  const page = host.querySelector("[data-page]") as HTMLDivElement;
+  fire(page, "pointerdown", 60, 105);
+  fire(page, "pointerup", 60, 105, 0);
+  const ta = host.querySelector("textarea") as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(ta, "neu getippt");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  render(1);
+  expect(lost).toEqual(["neu getippt"]);
+});
+
+test("#101 Radierer auf Objekt anderer Ebene nennt die Ebene, einmal je Geste", () => {
+  const notes: string[] = [];
+  root = createRoot(host);
+  act(() => root.render(<Page start="eraser" layer={3} init={[obj(1, "rect", 100, 100, 200, 200)]} onNotice={(m) => notes.push(m)} />));
+  const page = host.querySelector("[data-page]") as HTMLDivElement;
+  fire(page, "pointerdown", 100, 100);
+  fire(page, "pointermove", 100, 150);
+  fire(page, "pointermove", 100, 180);
+  expect(notes).toEqual([]);
+  fire(page, "pointerup", 100, 180, 0);
+  expect(notes).toEqual([T.otherLayer(2)]);
+  expect(removed).toEqual([]);
+});
+
+const TEXTFELD = { ...FELD, xref: 11, kind: "text", name: "Ort", rect: [100, 100, 220, 120], on: "" };
+const SIGFELD = { ...FELD, xref: 12, kind: "sig", name: "sgn", rect: [100, 200, 220, 230], on: "", value: "" };
+
+test("#59: Felder ohne Werkzeug O hinterlegt, Erklärung bei Hover (nicht Stift) und Fokus", async () => {
+  answers.form_fields = [TEXTFELD, SIGFELD];
+  const page = mount("lasso");
+  await act(async () => {});
+  const marks = host.querySelectorAll<HTMLElement>("[data-fmark]");
+  expect(marks).toHaveLength(2);
+  expect(marks[0]?.className).toContain("pointer-events-none");
+  expect(host.querySelector("input[data-field]")).toBeNull();
+  const tip = () => host.querySelector("[role=tooltip]")?.textContent;
+  fire(page, "pointermove", 110, 110, 0, "pen");
+  expect(tip()).toBeUndefined();
+  fire(page, "pointermove", 110, 110, 0);
+  expect(tip()).toBe(T.fieldHint("text", "Ort", false));
+  fire(page, "pointermove", 400, 400, 0);
+  expect(tip()).toBeUndefined();
+  act(() => marks[1]?.focus());
+  expect(tip()).toBe(T.fieldHint("sig", "sgn", false));
+  delete answers.form_fields;
+});
+
+test("#59: Klick mit Auswahl auf ein Feld legt kein Textfeld an; Stift zeichnet darüber unverändert", async () => {
+  answers.form_fields = [TEXTFELD];
+  const page = mount("lasso");
+  await act(async () => {});
+  fire(page, "pointerdown", 110, 110);
+  fire(page, "pointerup", 110, 110, 0);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.querySelector("[role=tooltip]")?.textContent).toBe(T.fieldHint("text", "Ort", false));
+  act(() => ui.setTool("pen"));
+  fire(page, "pointerdown", 110, 110, 1, "pen");
+  fire(page, "pointermove", 150, 112, 1, "pen");
+  fire(page, "pointerup", 150, 112, 0, "pen");
+  expect(ui.added.map((i) => i.kind)).toEqual(["ink"]);
+  delete answers.form_fields;
+});
+
+test("#105: Platz einfügen rastet aus einer Textzeile an ihre nähere Kante", () => {
+  const line = (y0: number, y1: number) => ({ text: "a", boxes: [[0, y0, 10, y1] as [number, number, number, number]] });
+  const lines = [line(100, 112), line(111, 123), line(140, 152)];
+  expect(snapGap(lines, 104)).toBe(100);
+  expect(snapGap(lines, 118)).toBe(123);
+  expect(snapGap(lines, 130)).toBe(130);
+});
+
+test("#104: Ausfüllen: Kästchen ohne Griffe/Löschen, Klick ins Leere tut nichts, Schriftgröße vom Feld", async () => {
+  deleted.length = 0;
+  answers.form_fields = [FELD, { ...FELD, xref: 11, kind: "text", name: "Ort", rect: [100, 100, 220, 140], size: 9 }];
+  const page = mount("form");
+  await act(async () => {});
+  const box = host.querySelector<HTMLInputElement>("input[type=checkbox]");
+  act(() => box?.focus());
+  act(() => void box?.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+  expect(host.querySelector("[data-fgrip], button[data-pedit]")).toBeNull();
+  expect(deleted).toEqual([]);
+  expect(host.querySelector<HTMLInputElement>("input[title=Ort]")?.style.fontSize).toBe("9px");
+  fire(page, "pointerdown", 300, 300);
+  fire(page, "pointermove", 360, 340);
+  fire(page, "pointerup", 360, 340, 0);
+  expect(host.querySelector("form")).toBeNull();
+  delete answers.form_fields;
+});
+
+test("Auto-Schriftgröße (DA 0) wie MuPDF", () => {
+  expect(autoFontSize(200, 21, 2, false)).toBe(17); // Höhe begrenzt
+  expect(autoFontSize(54, 21, 5, false)).toBe(10); // Breite begrenzt
+  expect(autoFontSize(54, 21, 0, false)).toBe(17); // leeres Feld
+  expect(autoFontSize(200, 80, 5, true)).toBe(12); // mehrzeilig fest
+});
+
+/** Greiffläche eines Griffs: Kantenlänge (Innenmaß = sichtbar minus 2×Rand) plus Überstand der Trefferfläche */
+const hitSize = (el: Element, visible: number) => {
+  const s = (el.querySelector("[data-hit]") as HTMLElement | null)?.style;
+  const px = (v: string | undefined) => parseFloat(v || "0");
+  return s ? [visible - 2 - px(s.left) - px(s.right), visible - 2 - px(s.top) - px(s.bottom)] : [visible, visible];
+};
+
+test("Griffe: mindestens 24 px Greiffläche, nach innen nicht über den sichtbaren Griff hinaus", async () => {
+  mount("lasso", 2, [obj(1, "image", 100, 100, 200, 150)], { sel: [1] });
+  const handles = [...host.querySelectorAll<HTMLElement>("[data-handle]")];
+  expect(handles).toHaveLength(9);
+  for (const h of handles) {
+    const size = h.dataset.handle === "rot" ? 12 : 10;
+    for (const n of hitSize(h, size)) expect(n).toBeGreaterThanOrEqual(24);
+  }
+  // Ecke „nw“: rechts/unten endet die Fläche am Griff selbst, das Objekt darunter bleibt verschiebbar
+  const nw = (host.querySelector('[data-handle="nw"] [data-hit]') as HTMLElement).style;
+  expect([nw.right, nw.bottom]).toEqual(["-1px", "-1px"]);
+  act(() => root.unmount());
+  mount("form", undefined, undefined, { formEdit: true });
+  await act(async () => {});
+  act(() => host.querySelector<HTMLInputElement>("input[data-field]")?.focus());
+  const fields = [...host.querySelectorAll("[data-fgrip]:not([data-fgrip=move])")];
+  expect(fields).toHaveLength(8);
+  for (const h of fields) for (const n of hitSize(h, 10)) expect(n).toBeGreaterThanOrEqual(24);
+});
+
+test("Verschiebeleiste eines Textfelds: 24 px hohe Greiffläche nur nach oben; der n-Griff deckt sie nicht zu", () => {
+  mount("lasso", 3, [{ ...obj(1, "text", 100, 100, 200, 120), layer: 3 }], { sel: [1] });
+  const bar = (host.querySelector("[data-tgrip] [data-hit]") as HTMLElement | null)?.style;
+  expect(8 - parseFloat(bar?.top ?? "0") - parseFloat(bar?.bottom ?? "0")).toBeGreaterThanOrEqual(24);
+  expect(bar?.bottom).toBe("0px");
+  expect(host.querySelector('[data-handle="n"]')).not.toBeNull();
+  expect(host.querySelector('[data-handle="n"] [data-hit]')).toBeNull();
 });

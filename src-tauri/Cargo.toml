@@ -36,7 +36,6 @@ mupdf = { path = "../vendor/mupdf" }
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
 strip = true
 
 # mupdf-sys baut sonst die MSVC-Debug-Konfiguration (/MDd, vcruntimed) -> Linkerkonflikt

@@ -10,5 +10,7 @@ _CL_ = '/DFZ_ENABLE_HYPHEN#0'
 
 [build]
 # Build-Artefakte (GB) nie in den Projektordner; CI überschreibt per CARGO_TARGET_DIR
-# relativ zum Repo-Ordner (liegt 4 Ebenen unter %USERPROFILE%) -> %LOCALAPPDATA%\Temp\pdf-note-target
-target-dir = "../../../../AppData/Local/Temp/pdf-note-target"
+# Fester Ort C:\Temp\pdf-note-target, unabhängig von der Ordnertiefe: überzählige ".." enden am Laufwerksstamm.
+# Grund: relativ zu %LOCALAPPDATA% landete der Build aus Agent-Worktrees (.claude/worktrees/<x>) im Nextcloud-Pfad;
+# kein absoluter Pfad mit Benutzernamen im öffentlichen Repo. Gilt bis 16 Ebenen unter dem Laufwerksstamm.
+target-dir = "../../../../../../../../../../../../../../../../Temp/pdf-note-target"

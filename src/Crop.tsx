@@ -61,7 +61,7 @@ export function CropBox({ item, zoom, onDone }: { item: Item; zoom: number; onDo
       <div className="pointer-events-none absolute border-2 border-accent" style={{ left: f[0] * W, top: f[1] * H, width: (f[2] - f[0]) * W, height: (f[3] - f[1]) * H }} />
       {HANDLES.map((k) => (
         <span key={k} data-crop={k}
-          className="absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-white bg-accent"
+          className="absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-xs border border-white bg-accent before:absolute before:-inset-[7px] before:content-['']"
           style={{ left: at(k, "w", "e", f[0], f[2]), top: at(k, "n", "s", f[1], f[3]), cursor: `${HANDLE_CURSOR[k]}-resize`, touchAction: "none" }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -74,7 +74,7 @@ export function CropBox({ item, zoom, onDone }: { item: Item; zoom: number; onDo
       ))}
       <button
         type="button" title={tip(T.crop, "Enter")} aria-label={T.crop}
-        className="absolute -translate-x-1/2 rounded-xs bg-accent px-2 py-0.5 text-white"
+        className="absolute -translate-x-1/2 rounded-xs bg-accent px-2 py-1 text-white"
         style={{ left: `${((f[0] + f[2]) / 2) * 100}%`, top: `calc(${f[3] * 100}% + 8px)` }}
         onClick={() => onDone(f)}
       ><Check size={16} aria-hidden /></button>

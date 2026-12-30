@@ -5,7 +5,7 @@ import { T } from "./i18n";
 import { DEFAULT_PENS, type Pen, type Rgb } from "./ink";
 import { QUICK } from "./keys";
 import { movePen } from "./settings";
-import { BTN as btn, Dialog, IconBtn, on, useOutside } from "./ui";
+import { BTN as btn, Dialog, IconBtn, on, useFit, useOutside } from "./ui";
 
 const rgb = (c: Rgb) => `rgb(${c.map((v) => v * 255).join(",")})`;
 const max = (k: Pen["kind"]) => (k === "marker" ? 40 : 20);
@@ -48,7 +48,7 @@ function PenForm({ pen, onChange }: { pen: Pen; onChange: (p: Pen) => void }) {
       <ColorPicker value={pen.color} onPreview={() => {}} onCommit={(c) => c && onChange({ ...pen, color: c })} />
       <label className="flex flex-col gap-1 text-sm text-ink-2">
         {T.size} <span className="font-mono text-xs text-ink">{size.toFixed(1)}</span>
-        <input type="range" aria-label={T.size} className="accent-accent" min={0.5} max={max(pen.kind)} step={0.1} value={size}
+        <input type="range" aria-label={T.size} className="h-6 accent-accent" min={0.5} max={max(pen.kind)} step={0.1} value={size}
           onChange={(e) => setSize(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} />
       </label>
       <svg width="100%" height="44" viewBox="0 0 200 44" aria-hidden className="rounded-xs bg-white">
@@ -72,7 +72,8 @@ export function PenBar({ pens, auto, act, onPick, onEdit, onPens }: {
   const [add, setAdd] = useState<Pen>();
   const drag = useRef<number>(undefined);
   const pop = useRef<HTMLDivElement>(null);
-  // Klick daneben schließt ohne Änderung
+  useFit(pop, open);
+  // Klick daneben bzw. Esc schließt ohne Änderung
   useOutside(open !== undefined, (t) => !!pop.current?.contains(t), () => setOpen(undefined));
   const edit = (i: number, next: Pen | null) => {
     const old = pens[i];
@@ -82,15 +83,18 @@ export function PenBar({ pens, auto, act, onPick, onEdit, onPens }: {
     if (!next) setOpen(undefined);
   };
   const nth = pens.map((p, i) => pens.slice(0, i).filter((q) => q.kind === p.kind).length);
+  const quick = (i: number) => QUICK.find(([k, n]) => k === pens[i]?.kind && n === nth[i]);
+  /** „Stift 2“, „Marker 4“ … */
+  const name = (i: number) => quick(i)?.[2] ?? `${pens[i]?.kind === "pen" ? T.pen : T.marker} ${(nth[i] ?? 0) + 1}`;
   return (
     <span className="relative inline-flex items-center gap-0.5" title={T.penHint}>
       {pens.map((p, i) => {
-        const q = QUICK.find(([k, n]) => k === p.kind && n === nth[i]);
+        const q = quick(i);
         return (
           <IconBtn
             key={i}
             icon={p.kind === "pen" ? PenGlyph : MarkerGlyph}
-            label={q?.[2] ?? (p.kind === "pen" ? T.pen : T.marker)}
+            label={name(i)}
             keys={q?.[3]}
             draggable
             onDragStart={() => (drag.current = i)}
@@ -108,13 +112,17 @@ export function PenBar({ pens, auto, act, onPick, onEdit, onPens }: {
               setOpen(i);
             }}
           >
+            {/* Stärke als Balken unter dem Symbol (Marker durchscheinend) */}
+            <span aria-hidden data-width className="pointer-events-none absolute right-1 bottom-0 left-1 rounded-pill"
+              style={{ height: Math.min(6, Math.max(1, p.kind === "marker" ? p.size / 4 : p.size)), background: rgb(p.color), opacity: p.kind === "marker" ? 0.5 : 1 }} />
             {auto && act(p, "pen") && <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-pill bg-accent" aria-label={T.penMark} />}
           </IconBtn>
         );
       })}
       <IconBtn icon={Plus} label={T.penAdd} className={`${btn} px-1`} onClick={() => setAdd({ kind: "pen", color: [0.07, 0.07, 0.07], size: 2.2 })} />
       {open !== undefined && pens[open] && (
-        <div ref={pop} role="dialog" aria-label={T.style} className="absolute left-0 top-full z-30 mt-1 flex w-60 flex-col gap-2 rounded-sm border border-line bg-surface p-3 shadow-raised">
+        <div ref={pop} role="dialog" aria-label={`${name(open)}: ${T.style}`} className="absolute left-0 top-full z-30 mt-1 flex w-60 flex-col gap-2 rounded-sm border border-line bg-surface p-3 shadow-raised">
+          <div className="font-semibold text-ink">{name(open)}</div>
           <PenForm pen={pens[open]} onChange={(n) => { edit(open, n); setOpen(undefined); }} />
           <IconBtn icon={Trash} label={T.penRemove} text onClick={() => edit(open, null)} />
         </div>
