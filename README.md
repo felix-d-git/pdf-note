@@ -53,6 +53,7 @@ Mehrere PDFs liegen in Tabs, zwei davon nebeneinander im Split View. Strg+F durc
 - **Ebenen 1/2/3:** Original-PDF, Formen/Bilder, Handschrift/Text – Auswählen und Radieren wirken nur auf der aktuellen Ebene.
 - **Unterschrift/Initialen**, **Tags** (Wichtig/Frage/Aufgabe) mit Übersicht, **Anker-Links** zwischen Stellen.
 - **Texterkennung (OCR)** lokal, **Formulare** ausfüllen und neue Felder anlegen.
+- **Drucken** (Strg+P): alle Seiten samt ungespeicherter Änderungen, ohne zu speichern.
 - **Speichern** in dieselbe PDF, „Speichern unter“ wahlweise eingebrannt oder mit Passwort (AES-256).
 - **Rückgängig** je Dokument, auch über das Speichern hinweg; beim Start ist alles wie beim Schließen.
 - Hell/Dunkel, Stifttasten, Handballen-Erkennung, Glättung einstellbar.

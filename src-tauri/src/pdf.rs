@@ -956,10 +956,16 @@ pub fn take_own(doc: &PdfDocument, pages: std::ops::Range<i32>) -> Result<Vec<It
     Ok(out)
 }
 
+/// Kopie des Arbeitsdokuments im RAM mit den Objekten (Speichern, Drucken).
+pub fn with_items(doc: &PdfDocument, items: &[Item], layers: bool) -> Result<PdfDocument, String> {
+    let mut copy = PdfDocument::from_bytes(&to_bytes(doc)?).map_err(|e| e.to_string())?;
+    add_items(&mut copy, items, layers)?;
+    Ok(copy)
+}
+
 /// Speichern: Kopie des Arbeitsdokuments + Objekte, optional eingebrannt (flach), atomar nach `path`.
 pub fn save(doc: &PdfDocument, items: &[Item], path: &Path, flat: bool, crypt: Crypt) -> Result<(), String> {
-    let mut copy = PdfDocument::from_bytes(&to_bytes(doc)?).map_err(|e| e.to_string())?;
-    add_items(&mut copy, items, !flat)?;
+    let mut copy = with_items(doc, items, !flat)?;
     if flat {
         copy.bake(true, true).map_err(|e| e.to_string())?;
         // MuPDF verschluckt Fehler beim Einbrennen → nachsehen, sonst ginge eine halbfertige Kopie raus

@@ -425,3 +425,36 @@ test("Speichern unter: Dokument gehört zur neuen Datei und ist gespeichert; sp�
   expect(savedAs).toHaveBeenLastCalledWith(1, "c.pdf");
   expect(dirty).toHaveBeenLastCalledWith(1, true);
 });
+
+test("#108 Drucken: alle Seiten im Druck-Container, genau ein Druckdialog, danach aufgeräumt; nichts gespeichert", async () => {
+  const sheets: string[] = [];
+  vi.stubGlobal("CSSStyleSheet", class { replaceSync(css: string) { sheets.push(css); } });
+  Object.defineProperty(document, "adoptedStyleSheets", { configurable: true, writable: true, value: [] });
+  let urls = 0;
+  const revoke = vi.fn();
+  Object.assign(URL, { createObjectURL: () => `blob:${++urls}`, revokeObjectURL: revoke });
+  HTMLImageElement.prototype.decode = async () => {};
+  const print = vi.fn(() => {
+    const imgs = [...document.querySelectorAll<HTMLImageElement>("body > #print-pages img")];
+    expect(imgs.map((i) => [i.getAttribute("src"), i.style.width])).toEqual([["blob:1", "600pt"], ["blob:2", "842pt"]]);
+  });
+  vi.stubGlobal("print", print);
+  mount([stroke(5)]);
+  act(() => void apis.get("1")?.print());
+  await tick();
+  act(() => void apis.get("1")?.print()); // während des Aufbaus: ignoriert
+  await tick();
+  expect(sent("print_prepare")).toHaveLength(1);
+  expect(sent("print_prepare")[0]?.args.items).toHaveLength(1);
+  await answer("print_prepare", [[600, 800], [842, 595]]);
+  await answer("print_page", new ArrayBuffer(1));
+  await answer("print_page", new ArrayBuffer(1));
+  expect(sent("print_page").map((c) => c.args.index)).toEqual([0, 1]);
+  expect(print).toHaveBeenCalledTimes(1);
+  expect(sheets[0]).toContain("@page s1 { size: 842pt 595pt; margin: 0 }");
+  act(() => void window.dispatchEvent(new Event("afterprint")));
+  expect(document.getElementById("print-pages")).toBeNull();
+  expect(revoke.mock.calls).toEqual([["blob:1"], ["blob:2"]]);
+  expect(sent("save_pdf")).toHaveLength(0);
+  expect(page.p.items).toHaveLength(1);
+});

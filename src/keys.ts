@@ -11,7 +11,7 @@ import type { Tool } from "./settings";
  */
 export const KEYS = {
   open: "Strg+O", close: "Strg+W", nextTab: "Strg+Tab", prevTab: "Strg+Umschalt+Tab", help: "F1", palette: "Strg+K",
-  save: "Strg+S", saveAs: "Strg+Umschalt+S", undo: "Strg+Z", redo: "Strg+Y / Strg+Umschalt+Z",
+  save: "Strg+S", saveAs: "Strg+Umschalt+S", print: "Strg+P", undo: "Strg+Z", redo: "Strg+Y / Strg+Umschalt+Z",
   pen: "P", marker: "M", eraser: "D", lasso: "A / T", line: "L", arrow: "F", rect: "R", ellipse: "K", axes: "X", solid: "B", form: "O", link: "G",
   pen1: "Q", pen2: "W", pen3: "E", mark1: "Umschalt+Q", mark2: "Umschalt+W", mark3: "Umschalt+E",
   image: "I", rotate: "Strg+Umschalt+D", layer1: "1", layer2: "2", layer3: "3",

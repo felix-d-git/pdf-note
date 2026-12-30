@@ -210,3 +210,20 @@ test("Trennleiste im Split View: 24 px GreifflÃ¤che, sichtbar 8 px, links kaum Ã
   expect(8 - parseFloat(hit?.left ?? "0") - parseFloat(hit?.right ?? "0")).toBeGreaterThanOrEqual(24);
   expect(parseFloat(hit?.left ?? "0")).toBeGreaterThanOrEqual(-4);
 });
+
+test("#108 Strg+P: ohne Dokument nichts, mit Dokument genau einmal drucken; der Browser-Druck ist immer unterbunden", async () => {
+  const print = vi.fn(async () => {});
+  h.api = { print, state: () => undefined };
+  const press = (k: string, shiftKey = false) => {
+    const e = new KeyboardEvent("keydown", { key: k, ctrlKey: true, shiftKey, bubbles: true, cancelable: true });
+    act(() => void document.body.dispatchEvent(e));
+    return e.defaultPrevented;
+  };
+  expect(press("p")).toBe(true);
+  expect(print).not.toHaveBeenCalled();
+  await openFile("C:\\x\\a.pdf");
+  expect(press("p")).toBe(true);
+  expect(print).toHaveBeenCalledTimes(1);
+  expect(press("P", true)).toBe(true);
+  expect(print).toHaveBeenCalledTimes(1);
+});

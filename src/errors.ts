@@ -12,6 +12,8 @@ const texts: Record<string, readonly [de: string, en: string]> = {
   PDF_AUFTRAG_ABGEBROCHEN: ["PDF-Auftrag abgebrochen", "PDF task aborted"],
   NICHT_UEBER_OFFENE_DATEI: ["Einbrennen/Passwort nicht über die offene Datei speichern", "Flattened or password copies cannot replace the open file"],
   INTERNER_FEHLER_SPEICHERN: ["Interner Fehler beim Speichern", "Internal error while saving"],
+  INTERNER_FEHLER_DRUCKEN: ["Interner Fehler beim Drucken", "Internal error while printing"],
+  KEINE_DRUCKKOPIE: ["Druck abgebrochen, bitte neu starten", "Printing was interrupted, please try again"],
   INTERNER_FEHLER: ["Interner Fehler, voriger Stand wurde geladen", "Internal error, the previous state was restored"],
   DOKUMENT_GEAENDERT: ["Dokument wurde während der Texterkennung geändert", "Document changed during text recognition"],
   STAND_NICHT_VERFUEGBAR: ["Stand nicht mehr verfügbar", "This state is no longer available"],

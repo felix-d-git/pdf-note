@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { flushSync } from "react-dom";
 import {
   ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, LoaderCircle, Maximize, MoveHorizontal, ClipboardPaste, Copy, CopyPlus, Scissors, Axis3d, BetweenHorizontalStart, Box, Bookmark, BookmarkPlus, Circle, Crosshair, File, FileCode,
-  FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, ListIndentDecrease, TextCursorInput,
+  FileImage, Flame, FileOutput, FilePenLine, FilePlus, Files, Grid3x3, Grip, ImagePlus, Printer, ListIndentDecrease, TextCursorInput,
   CheckCheck, PencilRuler, ScanSearch, Ellipsis, ListIndentIncrease, LocateFixed, Lock, LockOpen, Palette, PanelLeftClose, PanelLeftOpen, Paperclip, Plus, Redo2, RotateCw,
   Rows3, Save, ScanText, Signature, Slash, Square, SquareX, Tags, Trash, Type, Undo2, X, ZoomIn, ZoomOut, type LucideIcon,
 } from "lucide-react";
@@ -28,6 +28,7 @@ import type { DocStart } from "./session";
 import { NewFieldZ, PageView, type Proposal, TAG_ICON, Thumb, type Cmd, type Hit, type NewField, type OrigEdit, type ParaMove, type TextEdit, type TextSel } from "./PageView";
 import { afterShape, deviceTools, initTools, loadPalettes, loadSign, nthPen, pickColor, pickTool, SHAPE_TOOLS, storePalettes, storeSign, type Settings, type Sign, type Tool } from "./settings";
 import { SignPad } from "./SignPad";
+import { printPages } from "./print";
 import { PenBar } from "./PenBar";
 import { anchorShift, clampZoom, fitZoom, parseZoom, wheelFactor } from "./zoom";
 import { formulas, type Formula } from "./math";
@@ -148,6 +149,8 @@ async function blobToB64(b: Blob): Promise<string> {
 /** Was App von einem Dokument braucht (Speichern-Nachfrage beim Schließen/Beenden). */
 export interface DocApi {
   save: () => Promise<void>;
+  /** alle Seiten mit dem ungespeicherten Stand drucken; speichert und ändert nichts */
+  print: () => Promise<void>;
   /** Vor dem Schließen: offenes Feld übernehmen, Warteschlange abwarten. `true` = ungespeichert, `null` = dabei ging etwas schief */
   leave: () => Promise<boolean | null>;
   /** Bild an Bildschirmstelle (client px) einfügen; ohne Stelle mittig. false = keine eigene Seite dort */
@@ -389,6 +392,39 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
     do await run(q, () => write());
     while (q.n || unsaved());
     if (q.fails !== fails) throw new Error(T.inputNotApplied);
+  }
+
+  const [printAt, setPrintAt] = useState<{ done: number; total: number }>();
+
+  /** Drucken (#108): offene Eingaben übernehmen wie beim Speichern, dann druckt das Backend aus einer Kopie */
+  async function print(): Promise<void> {
+    try {
+      await printPages(async () => {
+        const q = peek()?.q;
+        if (!q) return null;
+        const fails = q.fails;
+        flush();
+        if (mdChanged() && !(await saveMarkdown())) return null;
+        await idle(q);
+        if (q.fails !== fails) {
+          setError(T.inputNotApplied);
+          return null;
+        }
+        setPrintAt({ done: 0, total: 0 });
+        // nur die Kopie steht in der Warteschlange; Rendern hält keine Bearbeitung auf
+        return run(q, async () => {
+          const d = peek();
+          if (!d) return null;
+          return z.array(z.tuple([z.number().positive(), z.number().positive()])).parse(
+            await invoke("print_prepare", { id, items: inkOrder(top(d.hist).items).map(toData) }));
+        });
+      }, async (index) => {
+        const png = await invoke<ArrayBuffer>("print_page", { id, index });
+        return peek() ? png : null;
+      }, setPrintAt);
+    } catch (e) {
+      if (peek()) setError(T.printFailed(errText(e)));
+    }
   }
 
   async function leave(): Promise<boolean | null> {
@@ -1035,7 +1071,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
   }
 
   useEffect(() => {
-    apis.set(view, { save, leave, dropImage, state: () => ({ zoom, ...scrollPos.current, layer, mouse: tool, pen: penTool }) });
+    apis.set(view, { save, print, leave, dropImage, state: () => ({ zoom, ...scrollPos.current, layer, mouse: tool, pen: penTool }) });
   });
   useEffect(() => () => void apis.delete(view), [apis, view]);
   useEffect(() => onDirty(id, dirty), [onDirty, id, dirty]);
@@ -1302,6 +1338,7 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
         <IconBtn icon={sideOpen ? PanelLeftClose : PanelLeftOpen} label={T.sidebar} onClick={onSide} aria-pressed={sideOpen} />
         <IconBtn icon={Save} label={T.save} keys={KEYS.save} onClick={() => void save().catch(() => {})} disabled={!dirty} />
         <IconBtn icon={FileOutput} label={T.saveAs} keys={KEYS.saveAs} onClick={() => openSaveAs()} />
+        <IconBtn icon={Printer} label={T.print} keys={KEYS.print} onClick={() => void print()} />
         {sep}
         <IconBtn icon={Undo2} label={T.undo} keys={KEYS.undo} onClick={() => void travel(-1)} disabled={hist.at === 0} />
         <IconBtn icon={Redo2} label={T.redo} keys={KEYS.redo} onClick={() => void travel(1)} disabled={hist.at >= hist.list.length - 1} />
@@ -1433,6 +1470,13 @@ export function DocView({ id, view, path, init, start, visible, active, marked, 
             )}
           </>
         ) : null}
+        {printAt && (
+          <span role="status" title={T.printPreparing} className="flex items-center gap-1 whitespace-nowrap text-sm text-accent">
+            <LoaderCircle size={14} aria-hidden className="animate-spin" />
+            <span className="sr-only">{T.printPreparing}</span>
+            {printAt.total > 0 && <span aria-hidden>{printAt.done}/{printAt.total}</span>}
+          </span>
+        )}
         {ocr && (
           <span role="status" title={ocrAt ? `${T.ocrRunning} ${T.ocrPage(ocrAt.done, ocrAt.total)}` : T.ocrRunning} className="flex items-center gap-1 whitespace-nowrap text-sm text-accent">
             <LoaderCircle size={14} aria-hidden className="animate-spin" />
